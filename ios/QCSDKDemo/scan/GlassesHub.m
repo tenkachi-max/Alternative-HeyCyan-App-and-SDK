@@ -19,6 +19,11 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastImageAt;
 @property (nonatomic, strong) NSDate *lastPhotoReady;
 @property (nonatomic, strong) NSDate *lastAutoPhotoRequest;
+- (void)notify;
+- (void)addLog:(NSString *)line;
+- (NSString *)hex:(NSData *)data;
+- (void)collectData:(id)obj into:(NSMutableArray<NSData *> *)out depth:(NSInteger)depth;
+- (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report;
 @end
 
 @implementation GlassesHub
