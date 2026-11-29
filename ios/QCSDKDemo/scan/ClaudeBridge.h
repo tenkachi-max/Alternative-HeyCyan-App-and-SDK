@@ -25,6 +25,8 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 @property (nonatomic, copy, nullable) void (^statusHandler)(NSString *status);
 
 @property (nonatomic, readonly) BOOL busy;
+/// Mientras está en YES (por ejemplo, durante la traducción en vivo) se ignoran los botones de los lentes.
+@property (nonatomic, assign) BOOL suspended;
 @property (nonatomic, readonly, copy) NSString *lastStatus;
 
 /// Historial: diccionarios con fecha (NSDate), pregunta, respuesta, acciones y, si hay, imagen (nombre de archivo).
@@ -36,6 +38,8 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 - (void)handleGlassesImage:(NSData *)imageData;
 /// Los lentes avisaron que hay una foto en camino: empieza a escuchar sin esperarla.
 - (void)photoIncoming;
+/// Pregunta escrita (o con foto HD). Si speak es NO, la respuesta solo aparece en el chat.
+- (void)askText:(NSString *)text image:(nullable NSData *)image speak:(BOOL)speak NS_SWIFT_NAME(ask(text:image:speak:));
 /// Pregunta solo por voz, sin foto.
 - (void)askWithoutImage;
 /// Borra el contexto de la conversación (no el historial guardado).
@@ -55,6 +59,8 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 /// Voz elegida (nil = automática: la mejor voz femenina instalada).
 + (nullable NSString *)voiceIdentifier;
 + (void)setVoiceIdentifier:(nullable NSString *)identifier;
+/// Voz que se usa para hablar.
++ (AVSpeechSynthesisVoice *)selectedVoice;
 /// Nombre legible de la voz que se está usando.
 + (NSString *)currentVoiceName;
 /// Dice una frase de prueba con la voz actual.

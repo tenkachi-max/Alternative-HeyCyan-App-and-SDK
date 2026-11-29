@@ -1,0 +1,261 @@
+//
+//  SettingsView.swift
+//  Pestaña Ajustes.
+//
+
+import SwiftUI
+import AVFoundation
+
+struct SettingsView: View {
+    @EnvironmentObject var glasses: GlassesModel
+    @EnvironmentObject var gallery: GalleryStore
+    @EnvironmentObject var expiry: ExpiryReminder
+
+    @State private var showKey = false
+    @State private var showScan = false
+    @State private var showTools = false
+    @State private var confirmUnbind = false
+    @State private var confirmGallery = false
+    @State private var confirmHistory = false
+    @State private var model = ClaudeBridge.model()
+    @State private var followUp = ClaudeBridge.continueListening()
+    @State private var hasKey = ClaudeBridge.apiKey() != nil
+
+    private let models: [(String, String, String)] = [
+        ("claude-sonnet-5-5", "Sonnet 5.5", "Equilibrio entre rapidez y calidad"),
+        ("claude-haiku-5-5", "Haiku 5.5", "El más rápido y económico"),
+        ("claude-opus-5-5", "Opus 5.5", "Más capaz con fotos y razonamiento"),
+        ("claude-fable-5-2", "Fable 5.2", "El más capaz, más caro"),
+    ]
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: "eyeglasses").font(.system(size: 30, weight: .light))
+                            .frame(width: 56, height: 56).background(Theme.cardHigh).clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(glasses.name).font(.system(size: 18, weight: .semibold))
+                            Text(glasses.statusText).font(.system(size: 14)).foregroundColor(Theme.textSecondary)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+
+                Section(header: Text("Asistente"), footer: Text("La clave se guarda cifrada en el llavero de este iPhone.")) {
+                    Button { showKey = true } label: {
+                        row("key.fill", "Clave de API", detail: hasKey ? "Guardada" : "Falta", detailColor: hasKey ? Theme.textSecondary : .orange)
+                    }
+                    NavigationLink(destination:
+                        List {
+                            ForEach(models.indices, id: \.self) { i in
+                                let m = models[i]
+                                Button {
+                                    ClaudeBridge.setModel(m.0)
+                                    model = m.0
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(m.1).foregroundColor(.white)
+                                            Text(m.2).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                                        }
+                                        Spacer()
+                                        if model == m.0 { Image(systemName: "checkmark").foregroundColor(Theme.accent) }
+                                    }
+                                }
+                            }
+                        }
+                        .navigationTitle("Modelo")
+                    ) {
+                        row("cpu", "Modelo", detail: models.first { $0.0 == model }?.1 ?? model)
+                    }
+                    Toggle(isOn: $followUp) { rowLabel("ear.fill", "Seguir escuchando al responder") }
+                        .tint(Theme.accent)
+                        .onChange(of: followUp) { ClaudeBridge.setContinueListening($0) }
+                }
+
+                Section(header: Text("Voz")) {
+                    NavigationLink(destination: VoicePickerView()) {
+                        row("waveform", "Voz del asistente", detail: ClaudeBridge.currentVoiceName())
+                    }
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: { row("arrow.down.circle", "Descargar voces más naturales") }
+                }
+
+                Section(header: Text("Lentes")) {
+                    Button { showScan = true } label: {
+                        row("antenna.radiowaves.left.and.right", glasses.connected ? "Vincular otros lentes" : "Buscar y vincular lentes")
+                    }
+                    NavigationLink(destination: EventLogView()) { row("list.bullet.rectangle", "Eventos de los lentes", detail: "\(glasses.eventLog.count)") }
+                    Button { showTools = true } label: { row("wrench.and.screwdriver", "Herramientas avanzadas") }
+                    Button(role: .destructive) { confirmUnbind = true } label: { rowLabel("xmark.circle", "Desvincular lentes", tint: .red) }
+                }
+
+                Section(header: Text("Galería")) {
+                    Toggle(isOn: $gallery.autoSaveToPhotos) { rowLabel("photo.on.rectangle", "Guardar importaciones en Fotos") }
+                        .tint(Theme.accent)
+                    Button(role: .destructive) { confirmGallery = true } label: { rowLabel("trash", "Borrar galería de la app", tint: .red) }
+                    Button(role: .destructive) { confirmHistory = true } label: { rowLabel("bubble.left.and.bubble.right", "Borrar historial de la IA", tint: .red) }
+                }
+
+                Section(header: Text("Instalación"),
+                        footer: Text("Con la cuenta gratuita de Apple la app funciona 7 días. Antes de que venza, reinstala el último .ipa con Sideloadly: tus datos se conservan.")) {
+                    row("calendar.badge.clock", "Vence", detail: expiry.expirationText)
+                    row("hourglass", "Tiempo restante", detail: expiry.remainingText, detailColor: expiry.shouldWarn ? .orange : Theme.textSecondary)
+                    Toggle(isOn: $expiry.notificationsEnabled) { rowLabel("bell.badge", "Avisarme antes de que venza") }
+                        .tint(Theme.accent)
+                        .onChange(of: expiry.notificationsEnabled) { _ in expiry.scheduleNotifications() }
+                }
+
+                Section {
+                    row("info.circle", "Versión", detail: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "—")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Ajustes")
+            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
+        }
+        .navigationViewStyle(.stack)
+        .sheet(isPresented: $showKey, onDismiss: { hasKey = ClaudeBridge.apiKey() != nil }) { ApiKeySheet() }
+        .sheet(isPresented: $showScan, onDismiss: { glasses.claim() }) { ScanScreen().ignoresSafeArea() }
+        .sheet(isPresented: $showTools, onDismiss: { glasses.claim() }) { AdvancedToolsScreen().ignoresSafeArea() }
+        .onChange(of: glasses.state) { s in if s == .connected && showScan { showScan = false } }
+        .confirmationDialog("¿Desvincular los lentes?", isPresented: $confirmUnbind, titleVisibility: .visible) {
+            Button("Desvincular", role: .destructive) { glasses.hub.unbind() }
+        }
+        .confirmationDialog("¿Borrar todas las fotos y videos de la app?", isPresented: $confirmGallery, titleVisibility: .visible) {
+            Button("Borrar", role: .destructive) { gallery.deleteAll() }
+        } message: { Text("No se borran de los lentes ni de la app Fotos.") }
+        .confirmationDialog("¿Borrar el historial de la IA?", isPresented: $confirmHistory, titleVisibility: .visible) {
+            Button("Borrar", role: .destructive) {
+                ClaudeBridge.shared().clearEntries()
+                ClaudeBridge.shared().resetConversation()
+            }
+        }
+    }
+
+    private func rowLabel(_ icon: String, _ title: String, tint: Color = .white) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).frame(width: 24).foregroundColor(tint == .white ? Theme.accent : tint)
+            Text(title).foregroundColor(tint)
+        }
+    }
+
+    private func row(_ icon: String, _ title: String, detail: String? = nil, detailColor: Color = Theme.textSecondary) -> some View {
+        HStack {
+            rowLabel(icon, title)
+            Spacer()
+            if let detail = detail { Text(detail).foregroundColor(detailColor).lineLimit(1) }
+        }
+    }
+}
+
+// MARK: - Clave de API
+
+struct ApiKeySheet: View {
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var key = ""
+
+    var body: some View {
+        NavigationView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Pega tu clave de console.anthropic.com. Empieza con sk-ant-.")
+                    .foregroundColor(Theme.textSecondary)
+                SecureField(ClaudeBridge.apiKey() == nil ? "sk-ant-…" : "Clave guardada (vacío = mantener)", text: $key)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+                    .padding(14).background(Theme.cardHigh).clipShape(RoundedRectangle(cornerRadius: 14))
+                Button("Guardar") {
+                    if !key.trimmingCharacters(in: .whitespaces).isEmpty { ClaudeBridge.setApiKey(key) }
+                    presentationMode.wrappedValue.dismiss()
+                }
+                .buttonStyle(PillButtonStyle())
+                Spacer()
+            }
+            .padding(20)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Clave de API")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { presentationMode.wrappedValue.dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Voces
+
+struct VoicePickerView: View {
+    @State private var selected = ClaudeBridge.voiceIdentifier()
+    private let voices = ClaudeBridge.spanishVoices()
+
+    var body: some View {
+        List {
+            Section(footer: Text("Las voces \"premium\" y \"mejoradas\" suenan mucho más naturales. Se descargan en Ajustes del iPhone → Accesibilidad → Contenido leído → Voces → Español.")) {
+                voiceRow(id: nil, title: "Automática", subtitle: "La mejor voz femenina instalada (prioriza Chile)")
+                ForEach(voices, id: \.identifier) { v in
+                    voiceRow(id: v.identifier, title: v.name, subtitle: subtitle(v))
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Voz")
+    }
+
+    private func subtitle(_ v: AVSpeechSynthesisVoice) -> String {
+        // Valores crudos: 3 = premium (iOS 16+), 2 = mejorada.
+        let quality = v.quality.rawValue >= 3 ? "Premium" : (v.quality.rawValue == 2 ? "Mejorada" : "Básica")
+        let gender: String
+        switch v.gender {
+        case .female: gender = "Femenina"
+        case .male: gender = "Masculina"
+        default: gender = ""
+        }
+        return [v.language, gender, quality].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func voiceRow(id: String?, title: String, subtitle: String) -> some View {
+        Button {
+            ClaudeBridge.setVoiceIdentifier(id)
+            selected = id
+            ClaudeBridge.shared().previewVoice()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).foregroundColor(.white)
+                    Text(subtitle).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                }
+                Spacer()
+                if selected == id { Image(systemName: "checkmark").foregroundColor(Theme.accent) }
+            }
+        }
+    }
+}
+
+// MARK: - Registro de eventos
+
+struct EventLogView: View {
+    @EnvironmentObject var glasses: GlassesModel
+    var body: some View {
+        List {
+            Section(header: Text("Usa los botones de los lentes y mira qué llega")) {
+                if glasses.eventLog.isEmpty {
+                    Text("Todavía no llegan señales.").foregroundColor(Theme.textSecondary)
+                }
+                ForEach(Array(glasses.eventLog.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.system(size: 12, design: .monospaced))
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Eventos")
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button("Copiar") { UIPasteboard.general.string = glasses.eventLog.joined(separator: "\n") }
+                Button("Borrar") { glasses.hub.clearEventLog() }
+            }
+        }
+    }
+}

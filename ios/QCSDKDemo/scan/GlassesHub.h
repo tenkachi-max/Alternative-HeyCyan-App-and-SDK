@@ -20,6 +20,24 @@ extern NSString * const GlassesHubDidChangeNotification;
 @property (nonatomic, readonly) BOOL charging;
 @property (nonatomic, readonly, nullable) NSString *deviceName;
 
+/// Contadores de archivos guardados en los lentes (se actualizan con sus reportes).
+@property (nonatomic, readonly) NSInteger photoCount;
+@property (nonatomic, readonly) NSInteger videoCount;
+@property (nonatomic, readonly) NSInteger audioCount;
+@property (nonatomic, readonly) BOOL recordingVideo;
+
+/// Captura desde la app.
+- (void)takePhoto;
+- (void)startVideo;
+- (void)stopVideo;
+
+/// Transferencia por Wi-Fi: los lentes encienden su red y entregan nombre y clave.
+- (void)openWiFiTransfer:(void (^)(NSString * _Nullable ssid, NSString * _Nullable password, NSString * _Nullable error))completion NS_SWIFT_NAME(openWiFiTransfer(completion:));
+/// IP de los lentes en su red Wi-Fi (nil si no se sabe).
+- (void)fetchGlassesIP:(void (^)(NSString * _Nullable ip))completion NS_SWIFT_NAME(fetchGlassesIP(completion:));
+/// Apaga la red Wi-Fi de los lentes al terminar.
+- (void)stopWiFiTransfer;
+
 /// Registro de señales recibidas de los lentes (diagnóstico), más reciente primero.
 @property (nonatomic, readonly) NSArray<NSString *> *eventLog;
 - (void)clearEventLog;

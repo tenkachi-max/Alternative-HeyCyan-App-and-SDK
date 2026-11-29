@@ -41,6 +41,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, copy) NSString *waitingQuestion;
 @property (nonatomic, strong) NSTimer *waitTimer;
 @property (nonatomic, strong) NSDate *lastImageAt;
+@property (nonatomic, assign) BOOL silentAnswer;     // pregunta escrita: no leer la respuesta en voz alta
 @property (nonatomic, copy) NSString *transcript;
 @property (nonatomic, strong) NSTimer *silenceTimer;
 @property (nonatomic, strong) NSTimer *maxTimer;
@@ -222,6 +223,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)handleGlassesImage:(NSData *)imageData {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.suspended) return;
         // La misma foto puede llegar por dos caminos del SDK: ignorar el duplicado.
         if (self.lastImageAt && [[NSDate date] timeIntervalSinceDate:self.lastImageAt] < 3.0) return;
         self.lastImageAt = [NSDate date];
@@ -231,6 +233,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)photoIncoming {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.suspended) return;
         self.expectingImage = YES;
         if (!self.busy) {
             [self beginQuestionWithImage:nil];
@@ -248,7 +251,47 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)askWithoutImage {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self startQuestionWithImage:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.suspended) return;
+        [self startQuestionWithImage:nil];
+    });
+}
+
+- (void)askText:(NSString *)text image:(NSData *)image speak:(BOOL)speak {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL thinking = self.busy && !self.listening && !self.listenAfterSpeech && !self.waitingForImage && !self.synth.isSpeaking;
+        if (thinking) {
+            [self setStatus:@"Espera a que termine la respuesta anterior…"];
+            return;
+        }
+        if (self.listening) { self.pendingImage = nil; [self cancelListening]; }
+        self.listenAfterSpeech = NO;
+        self.followUpAfterSpeech = NO;
+        self.waitingForImage = NO;
+        [self.waitTimer invalidate]; self.waitTimer = nil;
+        if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+
+        self.busy = YES;
+        self.silentAnswer = !speak;
+        [self beginBackgroundTask];
+        if ([ClaudeBridge apiKey] == nil) {
+            [self failWith:@"Falta configurar la clave de la API en Ajustes."];
+            return;
+        }
+        NSString *clean = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (clean.length == 0) clean = image ? @"¿Qué ves en esta foto?" : @"Hola";
+        [self askClaude:clean image:image];
+    });
+}
+
+/// Termina con un error: lo dice en voz alta o, si la pregunta fue escrita, lo deja como estado.
+- (void)failWith:(NSString *)message {
+    if (self.silentAnswer) {
+        self.silentAnswer = NO;
+        [self finishWithStatus:message];
+    } else {
+        [self speak:message thenListen:NO followUp:NO];
+    }
 }
 
 - (void)stop {
@@ -611,7 +654,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         dispatch_async(dispatch_get_main_queue(), ^{
             if (error) {
                 NSLog(@"[ClaudeBridge] red: %@", error);
-                [self speak:@"No pude conectarme. Revisa tu internet." thenListen:NO followUp:NO];
+                [self failWith:@"No pude conectarme. Revisa tu internet."];
                 return;
             }
             NSInteger code = [(NSHTTPURLResponse *)response statusCode];
@@ -664,7 +707,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
             [self addEntryQuestion:question answer:clean image:image actions:self.actionsThisTurn];
             NSLog(@"[ClaudeBridge] respuesta: %@", clean);
-            [self speak:clean thenListen:NO followUp:[ClaudeBridge continueListening]];
+            if (self.silentAnswer) {
+                self.silentAnswer = NO;
+                [self finishWithStatus:@""];
+            } else {
+                [self speak:clean thenListen:NO followUp:[ClaudeBridge continueListening]];
+            }
         });
     }] resume];
 }
@@ -713,7 +761,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     else if (code == 429 || code == 529) spoken = @"El servicio está saturado. Intenta de nuevo en un momento.";
     else spoken = [NSString stringWithFormat:@"Error %ld de la API.", (long)code];
     [self setStatus:[NSString stringWithFormat:@"Error %ld: %@", (long)code, msg ?: @""]];
-    [self speak:spoken thenListen:NO followUp:NO];
+    [self failWith:spoken];
 }
 
 - (NSString *)cleanForSpeech:(NSString *)text {
@@ -827,6 +875,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 #pragma mark - Estado
 
 - (void)finishWithStatus:(NSString *)status {
+    self.silentAnswer = NO;
     self.busy = NO;
     self.listening = NO;
     self.expectingImage = NO;

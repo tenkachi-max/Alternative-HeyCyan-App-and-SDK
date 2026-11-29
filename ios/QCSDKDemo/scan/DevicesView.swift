@@ -1,0 +1,264 @@
+//
+//  DevicesView.swift
+//  Pestaña Dispositivos: los lentes, su estado y accesos rápidos.
+//
+
+import SwiftUI
+
+struct DevicesView: View {
+    @EnvironmentObject var router: AppRouter
+    @EnvironmentObject var glasses: GlassesModel
+    @EnvironmentObject var assistant: AssistantModel
+    @EnvironmentObject var gallery: GalleryStore
+    @EnvironmentObject var expiry: ExpiryReminder
+
+    @State private var showScan = false
+    @State private var appeared = false
+    @State private var glow = false
+
+    var body: some View {
+        NavigationView {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 22) {
+                    if expiry.shouldWarn { ExpiryBanner() }
+                    hero
+                    if !assistant.status.isEmpty { statusCapsule }
+                    quickActions
+                    capture
+                    recentMedia
+                    Spacer(minLength: 90)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Dispositivos")
+            .navigationBarTitleDisplayMode(.large)
+        }
+        .navigationViewStyle(.stack)
+        .sheet(isPresented: $showScan, onDismiss: { glasses.claim() }) {
+            ScanScreen().ignoresSafeArea()
+        }
+        .onChange(of: glasses.state) { newState in
+            if newState == .connected && showScan { showScan = false }
+        }
+        .onAppear {
+            glasses.claim()
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) { appeared = true }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { glow = true }
+        }
+    }
+
+    // MARK: Lentes
+
+    private var hero: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(glasses.connected ? Theme.accent.opacity(0.22) : Color.white.opacity(0.05))
+                    .frame(width: 210, height: 210)
+                    .blur(radius: 40)
+                    .scaleEffect(glow ? 1.08 : 0.92)
+                Image(systemName: "eyeglasses")
+                    .font(.system(size: 120, weight: .thin))
+                    .foregroundColor(glasses.connected ? .white : Color.white.opacity(0.45))
+                    .scaleEffect(appeared ? 1 : 0.8)
+                    .opacity(appeared ? 1 : 0)
+            }
+            .frame(height: 170)
+
+            VStack(spacing: 6) {
+                Text(glasses.name).font(.system(size: 24, weight: .bold))
+                HStack(spacing: 8) {
+                    if glasses.connected { PulsingDot(color: .green) }
+                    Text(glasses.statusText).foregroundColor(Theme.textSecondary).font(.system(size: 15))
+                    if glasses.battery >= 0 { BatteryPill(level: glasses.battery, charging: glasses.charging) }
+                }
+            }
+
+            if glasses.state != .connected {
+                Button(glasses.state == .connecting ? "Conectando…" : "Agregar dispositivo") { showScan = true }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(glasses.state == .connecting)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .card(padding: 20)
+    }
+
+    private var statusCapsule: some View {
+        HStack(spacing: 12) {
+            AIOrb(active: assistant.busy, size: 34)
+            Text(assistant.status).font(.system(size: 15, weight: .medium)).lineLimit(2)
+            Spacer()
+            if assistant.busy {
+                Button { ClaudeBridge.shared().stop() } label: {
+                    Image(systemName: "stop.fill").padding(10).background(Theme.cardHigh).clipShape(Circle())
+                }
+            }
+        }
+        .card(padding: 12)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .animation(.spring(), value: assistant.status)
+    }
+
+    // MARK: Accesos rápidos
+
+    private var quickActions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Asistente")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ActionTile(icon: "mic.fill", title: "Preguntar", subtitle: "Solo con la voz", gradient: true) {
+                    ClaudeBridge.shared().askWithoutImage()
+                }
+                ActionTile(icon: "camera.viewfinder", title: "Mirar y preguntar", subtitle: "Foto rápida", gradient: true) {
+                    guard glasses.connected else { showScan = true; return }
+                    glasses.hub.takeAIPhoto()
+                }
+                ActionTile(icon: "camera.aperture", title: "Foto HD", subtitle: "Máxima nitidez") {
+                    guard glasses.connected else { showScan = true; return }
+                    router.importerOnlyLatestForHD = true
+                    router.showImporter = true
+                }
+                ActionTile(icon: "character.bubble.fill", title: "Traducir", subtitle: "En vivo") {
+                    router.showTranslator = true
+                }
+            }
+        }
+    }
+
+    private var capture: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Capturar")
+            HStack(spacing: 12) {
+                CaptureButton(icon: "camera.fill", title: "Foto", active: false) {
+                    guard glasses.connected else { showScan = true; return }
+                    glasses.hub.takePhoto()
+                }
+                CaptureButton(icon: glasses.recordingVideo ? "stop.fill" : "video.fill",
+                              title: glasses.recordingVideo ? "Detener" : "Video", active: glasses.recordingVideo) {
+                    guard glasses.connected else { showScan = true; return }
+                    if glasses.recordingVideo { glasses.hub.stopVideo() } else { glasses.hub.startVideo() }
+                }
+                CaptureButton(icon: "square.and.arrow.down.fill", title: "Importar", active: false) {
+                    router.importerOnlyLatestForHD = false
+                    router.showImporter = true
+                }
+            }
+            if glasses.connected {
+                Text("En los lentes: \(glasses.photoCount) fotos · \(glasses.videoCount) videos")
+                    .font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+            }
+        }
+    }
+
+    private var recentMedia: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Recientes", action: gallery.items.isEmpty ? nil : "Ver todo") {
+                withAnimation(.spring()) { router.tab = .gallery }
+            }
+            if gallery.items.isEmpty && assistant.entries.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 34)).foregroundColor(Theme.textSecondary)
+                    Text("Tus fotos y videos aparecerán aquí").foregroundColor(Theme.textSecondary).font(.system(size: 15))
+                }
+                .frame(maxWidth: .infinity, minHeight: 140)
+                .card()
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(gallery.items.prefix(12)) { item in
+                            GalleryThumb(item: item).frame(width: 110, height: 140)
+                                .onTapGesture { withAnimation(.spring()) { router.tab = .gallery } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Componentes
+
+struct BatteryPill: View {
+    let level: Int
+    let charging: Bool
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: charging ? "battery.100.bolt" : (level > 60 ? "battery.75" : level > 25 ? "battery.50" : "battery.25"))
+            Text("\(level)%")
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Theme.cardHigh).clipShape(Capsule())
+        .foregroundColor(level <= 20 && !charging ? .red : .white)
+    }
+}
+
+struct ActionTile: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    var gradient = false
+    let action: () -> Void
+    @State private var pressed = false
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            action()
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
+                    Circle().fill(gradient ? AnyShapeStyleBox.gradient : AnyShapeStyleBox.plain).frame(width: 42, height: 42)
+                    Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                    Text(subtitle).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card(padding: 14)
+        }
+        .buttonStyle(ScaleButtonStyle())
+    }
+}
+
+/// Permite alternar entre degradado y color plano sin AnyShapeStyle (iOS 15).
+enum AnyShapeStyleBox {
+    static var gradient: LinearGradient { Theme.aiGradient }
+    static var plain: LinearGradient { LinearGradient(colors: [Theme.cardHigh, Theme.cardHigh], startPoint: .top, endPoint: .bottom) }
+}
+
+struct ScaleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+struct CaptureButton: View {
+    let icon: String
+    let title: String
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+            action()
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(active ? .red : .white)
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white)
+            }
+            .frame(maxWidth: .infinity, minHeight: 78)
+            .card(padding: 8)
+            .overlay(RoundedRectangle(cornerRadius: 22).stroke(active ? Color.red.opacity(0.7) : .clear, lineWidth: 2))
+        }
+        .buttonStyle(ScaleButtonStyle())
+    }
+}

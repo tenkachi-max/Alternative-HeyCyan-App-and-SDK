@@ -12,6 +12,7 @@
 #import "scan/HomeViewController.h"
 #import "scan/AssistantViewController.h"
 #import "scan/SettingsViewController.h"
+#import "QCSDKDemo-Swift.h"
 
 API_AVAILABLE(ios(13.0))
 @implementation SceneDelegate
@@ -26,19 +27,9 @@ API_AVAILABLE(ios(13.0))
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [AppUI applyGlobalAppearance];
 
-    UINavigationController *home = [[UINavigationController alloc] initWithRootViewController:[HomeViewController new]];
-    home.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Inicio" image:[UIImage systemImageNamed:@"house"] selectedImage:[UIImage systemImageNamed:@"house.fill"]];
-
-    UINavigationController *ai = [[UINavigationController alloc] initWithRootViewController:[AssistantViewController new]];
-    ai.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"IA" image:[UIImage systemImageNamed:@"sparkles"] selectedImage:[UIImage systemImageNamed:@"sparkles"]];
-
-    UINavigationController *settings = [[UINavigationController alloc] initWithRootViewController:[SettingsViewController new]];
-    settings.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Configuración" image:[UIImage systemImageNamed:@"gearshape"] selectedImage:[UIImage systemImageNamed:@"gearshape.fill"]];
-
-    UITabBarController *tabs = [[UITabBarController alloc] init];
-    tabs.viewControllers = @[home, ai, settings];
-
-    self.window.rootViewController = tabs;
+    // Interfaz nueva en SwiftUI (LentesUI.swift).
+    UIViewController *root = [LentesUI makeRootViewController];
+    self.window.rootViewController = root;
     [self.window makeKeyAndVisible];
     [[GlassesHub shared] claimDelegates];
 }

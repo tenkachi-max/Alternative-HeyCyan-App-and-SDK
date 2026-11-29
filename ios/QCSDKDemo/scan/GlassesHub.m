@@ -20,6 +20,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastPhotoReady;
 @property (nonatomic, strong) NSDate *lastAutoPhotoRequest;
 @property (nonatomic, assign) BOOL thumbnailInFlight;
+@property (nonatomic, assign, readwrite) NSInteger photoCount;
+@property (nonatomic, assign, readwrite) NSInteger videoCount;
+@property (nonatomic, assign, readwrite) NSInteger audioCount;
+@property (nonatomic, assign, readwrite) BOOL recordingVideo;
 - (void)notify;
 - (void)addLog:(NSString *)line;
 - (NSString *)hex:(NSData *)data;
@@ -237,6 +241,67 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }];
 }
 
+- (void)takePhoto {
+    if (self.state != QCStateConnected) return;
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModePhoto success:^{} fail:^(NSInteger mode) {
+        [self addLog:[NSString stringWithFormat:@"No se pudo tomar la foto (modo %ld)", (long)mode]];
+    }];
+}
+
+- (void)startVideo {
+    if (self.state != QCStateConnected) return;
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeVideo success:^{
+        self.recordingVideo = YES;
+        [self notify];
+    } fail:^(NSInteger mode) {
+        [self addLog:[NSString stringWithFormat:@"No se pudo grabar video (modo %ld)", (long)mode]];
+    }];
+}
+
+- (void)stopVideo {
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeVideoStop success:^{
+        self.recordingVideo = NO;
+        [self notify];
+    } fail:^(NSInteger mode) {
+        self.recordingVideo = NO;
+        [self notify];
+    }];
+}
+
+- (void)openWiFiTransfer:(void (^)(NSString *, NSString *, NSString *))completion {
+    if (self.state != QCStateConnected) {
+        completion(nil, nil, @"Los lentes no están conectados por Bluetooth.");
+        return;
+    }
+    [QCSDKCmdCreator openWifiWithMode:QCOperatorDeviceModeTransfer success:^(NSString *ssid, NSString *password) {
+        [self addLog:[NSString stringWithFormat:@"Wi-Fi de los lentes activo: %@", ssid ?: @"?"]];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ssid, password, nil); });
+    } fail:^(NSInteger mode) {
+        [self addLog:[NSString stringWithFormat:@"No se pudo activar el Wi-Fi (modo %ld)", (long)mode]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(nil, nil, mode == QCOperatorDeviceModeVideo ? @"Los lentes están grabando video. Detén la grabación e intenta de nuevo."
+                                                                    : @"Los lentes no pudieron activar su Wi-Fi. Intenta de nuevo.");
+        });
+    }];
+}
+
+- (void)fetchGlassesIP:(void (^)(NSString *))completion {
+    [QCSDKCmdCreator getDeviceWifiIPSuccess:^(NSString *ip) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(ip.length ? ip : nil); });
+    } failed:^{
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+    }];
+}
+
+- (void)stopWiFiTransfer {
+    if (self.state != QCStateConnected) return;
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeTransferStop success:^{
+        [self addLog:@"Wi-Fi de los lentes apagado"];
+    } fail:^(NSInteger mode) {
+        [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModePhoto success:^{} fail:^(NSInteger m) {}];
+    }];
+}
+
 - (void)unbind {
     [[QCCentralManager shared] remove];
     self.battery = -1;
@@ -263,6 +328,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 #pragma mark - QCSDKManagerDelegate
 
 - (void)didUpdateMediaWithPhotoCount:(NSInteger)photo videoCount:(NSInteger)video audioCount:(NSInteger)audio type:(NSInteger)type {
+    self.photoCount = photo;
+    self.videoCount = video;
+    self.audioCount = audio;
+    [self notify];
     [self addLog:[NSString stringWithFormat:@"Media: tipo %ld (fotos %ld, videos %ld, audios %ld)", (long)type, (long)photo, (long)video, (long)audio]];
 }
 
