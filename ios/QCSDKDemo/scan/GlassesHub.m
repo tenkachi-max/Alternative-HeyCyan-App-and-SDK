@@ -85,6 +85,22 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     NSString *name = note.name;
     if (!([name hasPrefix:@"Odm"] || [name hasPrefix:@"QC"] || [name containsString:@"D2P"])) return;
 
+    // El SDK publica los reportes de los lentes como un diccionario con "type"
+    // (1 fotos/videos, 2 foto de IA lista, 3 botón de IA/micrófono, 5 batería, 0x71/0x72 imagen).
+    if ([note.object isKindOfClass:[NSDictionary class]] && note.object[@"type"]) {
+        NSDictionary *report = note.object;
+        NSInteger type = [report[@"type"] integerValue];
+        if (type == 0x71 || type == 0x72) return; // trozos de imagen: demasiado ruido
+        NSMutableDictionary *shown = [report mutableCopy];
+        [shown removeObjectForKey:@"data"];
+        NSString *desc = [[shown.description stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+                          stringByReplacingOccurrencesOfString:@"    " withString:@""];
+        NSString *event = [self handleReportType:type report:report];
+        [self addLog:[NSString stringWithFormat:@"Reporte tipo %ld%@ %@", (long)type,
+                      event.length ? [NSString stringWithFormat:@" [%@]", event] : @"", desc]];
+        return;
+    }
+
     NSMutableArray<NSData *> *datas = [NSMutableArray array];
     [self collectData:note.object into:datas depth:0];
     [self collectData:note.userInfo into:datas depth:0];
@@ -96,32 +112,24 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         return;
     }
     for (NSData *d in datas) {
-        NSString *event = [self detectEventIn:d];
-        [self addLog:[NSString stringWithFormat:@"%@%@ | %@", name, event.length ? [NSString stringWithFormat:@" [%@]", event] : @"", [self hex:d]]];
+        // Solo paquetes cortos: los largos son trozos de fotos y llenarían el registro.
+        if (d.length > 40) continue;
+        [self addLog:[NSString stringWithFormat:@"%@ | %@", name, [self hex:d]]];
     }
 }
 
-/// Devuelve "voz" o "foto" si el paquete corresponde a esos botones. Formato visto en CyanBridge Android:
-/// evento de dispositivo con loadData[6] = tipo (0x03 micrófono/botón IA con [7] = 1, 0x02 foto de IA lista).
-- (NSString *)detectEventIn:(NSData *)data {
-    const uint8_t *b = data.bytes;
-    NSUInteger len = data.length;
-    NSInteger offset = -1;
-    if (len > 13 && b[0] == 0xBC && b[1] == 0x73) offset = 12;      // paquete completo con cabecera
-    else if (len > 7 && b[0] != 0xBC) offset = 6;                     // solo la carga útil
-    if (offset < 0) return @"";
-
-    uint8_t type = b[offset];
-    uint8_t value = b[offset + 1];
-    if (type == 0x03 && value == 0x01) {
-        if (self.lastVoiceTrigger && [[NSDate date] timeIntervalSinceDate:self.lastVoiceTrigger] < 2.5) return @"voz (repetido)";
+- (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report {
+    if (type == 3) {
+        // Algunos lentes mandan también el "soltar" (valor 0): solo reaccionamos a la activación.
+        id value = report[@"value"] ?: report[@"state"] ?: report[@"status"];
+        if (value && [value respondsToSelector:@selector(integerValue)] && [value integerValue] == 0) return @"botón de IA (fin)";
+        if (self.lastVoiceTrigger && [[NSDate date] timeIntervalSinceDate:self.lastVoiceTrigger] < 2.5) return @"botón de IA (repetido)";
         self.lastVoiceTrigger = [NSDate date];
         dispatch_async(dispatch_get_main_queue(), ^{ [[ClaudeBridge shared] askWithoutImage]; });
         return @"BOTÓN DE VOZ";
     }
-    if (type == 0x02) {
+    if (type == 2) {
         self.lastPhotoReady = [NSDate date];
-        // Si el SDK no entrega la foto solo, la pedimos nosotros.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5;
             BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 10;
@@ -134,18 +142,6 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         return @"FOTO LISTA";
     }
     return @"";
-}
-
-- (void)claimDelegates {
-    [QCCentralManager shared].delegate = self;
-    [QCSDKManager shareInstance].delegate = self;
-    [self didState:[QCCentralManager shared].deviceState];
-}
-
-- (void)notify {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:GlassesHubDidChangeNotification object:self];
-    });
 }
 
 #pragma mark - Comandos
