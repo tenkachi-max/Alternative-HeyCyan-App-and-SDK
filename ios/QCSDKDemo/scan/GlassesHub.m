@@ -20,6 +20,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastPhotoReady;
 @property (nonatomic, strong) NSDate *lastAutoPhotoRequest;
 @property (nonatomic, assign) BOOL thumbnailInFlight;
+@property (nonatomic, assign) NSInteger photoChunks;       // trozos 0x71/0x72 desde el último "foto lista"
+@property (nonatomic, strong) NSDate *firstChunkAt;
+@property (nonatomic, strong) NSDate *lastChunkAt;
+@property (nonatomic, assign) BOOL slowPhotoLogged;
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -31,6 +35,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 - (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report;
 - (NSData *)jpegFrom:(NSData *)data;
 - (void)checkPhotoArrivedAttempt:(NSInteger)attempt;
+- (void)photoChunkArrived;
+- (NSString *)transferSummary;
+- (BOOL)isCompleteJPEG:(NSData *)data;
 @end
 
 @implementation GlassesHub
@@ -107,7 +114,11 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     id typeValue = report[@"type"];
     if (report && [typeValue respondsToSelector:@selector(integerValue)]) {
         NSInteger type = [typeValue integerValue];
-        if (type == 0x71 || type == 0x72) return; // trozos de imagen: demasiado ruido
+        if (type == 0x71 || type == 0x72) {
+            // Trozos de imagen: no se anotan uno por uno (demasiado ruido), solo se cuentan.
+            dispatch_async(dispatch_get_main_queue(), ^{ [self photoChunkArrived]; });
+            return;
+        }
         NSMutableArray *parts = [NSMutableArray array];
         for (id key in report) {
             if ([key isEqual:@"data"]) continue;
@@ -137,21 +148,65 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
 }
 
+- (void)photoChunkArrived {
+    NSDate *now = [NSDate date];
+    if (self.photoChunks == 0) self.firstChunkAt = now;
+    self.photoChunks++;
+    self.lastChunkAt = now;
+}
+
+/// "37 trozos en 6.1 s" (o "sin trozos"), para el registro.
+- (NSString *)transferSummary {
+    NSString *mic = [ClaudeBridge useiPhoneMic] ? @"micrófono del iPhone" : @"micrófono de los lentes";
+    if (self.photoChunks == 0 || !self.firstChunkAt) return [NSString stringWithFormat:@"sin trozos; %@", mic];
+    return [NSString stringWithFormat:@"%ld trozos en %.1f s; %@", (long)self.photoChunks,
+            [self.lastChunkAt timeIntervalSinceDate:self.firstChunkAt], mic];
+}
+
+/// Empieza con FF D8 y tiene FF D9 al final (se aceptan unos bytes de relleno después).
+- (BOOL)isCompleteJPEG:(NSData *)data {
+    if (data.length < 4) return NO;
+    const uint8_t *b = data.bytes;
+    if (b[0] != 0xFF || b[1] != 0xD8) return NO;
+    NSUInteger from = data.length > 64 ? data.length - 64 : 2;
+    for (NSUInteger i = data.length - 2; i + 1 > from; i--) {
+        if (b[i] == 0xFF && b[i + 1] == 0xD9) return YES;
+        if (i == 0) break;
+    }
+    return NO;
+}
+
+/// Revisa cada 2 s si llegó la foto. Mientras sigan llegando trozos, espera (pedir otra foto a
+/// mitad de una transferencia mezcla los datos). Solo si la transferencia se detuvo, pide otra.
 - (void)checkPhotoArrivedAttempt:(NSInteger)attempt {
     BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5;
     if (arrived) return;
-    if (self.thumbnailInFlight) {
-        if (attempt < 2) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [self checkPhotoArrivedAttempt:attempt + 1];
-            });
+    NSTimeInterval sinceReady = [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady];
+    BOOL flowing = self.lastChunkAt && [self.lastChunkAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5 &&
+                   [[NSDate date] timeIntervalSinceDate:self.lastChunkAt] < 3.5;
+    __weak typeof(self) weakSelf = self;
+    void (^again)(void) = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf checkPhotoArrivedAttempt:attempt + 1];
+        });
+    };
+    if (self.thumbnailInFlight || flowing) {
+        if (flowing && sinceReady > 8 && !self.slowPhotoLogged) {
+            self.slowPhotoLogged = YES;
+            [self addLog:[NSString stringWithFormat:@"La foto viene lenta (%@)", [self transferSummary]]];
         }
+        if (attempt < 12) again();  // hasta unos 30 s en total
+        else [self addLog:[NSString stringWithFormat:@"La foto no terminó de llegar (%@)", [self transferSummary]]];
         return;
     }
+    if (sinceReady < 10) { again(); return; }  // todavía no empieza: darle unos segundos
     BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 15;
-    if (recentlyRequested) return;
+    if (recentlyRequested) {
+        [self addLog:[NSString stringWithFormat:@"La foto no llegó (%@)", [self transferSummary]]];
+        return;
+    }
     self.lastAutoPhotoRequest = [NSDate date];
-    [self addLog:@"La foto no llegó: pidiendo una foto de IA"];
+    [self addLog:[NSString stringWithFormat:@"La foto se detuvo (%@): pidiendo una foto de IA", [self transferSummary]]];
     [self takeAIPhoto];
 }
 
@@ -178,6 +233,11 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
     if (type == 2) {
         self.lastPhotoReady = [NSDate date];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.photoChunks = 0;
+            self.firstChunkAt = nil;
+            self.slowPhotoLogged = NO;
+        });
         // Empieza a escucharte de inmediato mientras la foto se transfiere.
         [[ClaudeBridge shared] photoIncoming];
 
@@ -212,7 +272,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         }
         // Respaldo: si la foto no llega, pedir una nueva, pero nunca mientras otra se está transfiriendo
         // (dos transferencias a la vez mezclan los datos y la foto llega con franjas).
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self checkPhotoArrivedAttempt:0];
         });
         return @"FOTO LISTA";
@@ -352,10 +412,16 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
 - (void)didReceiveAIChatImageData:(NSData *)imageData {
     NSLog(@"[GlassesHub] foto de IA recibida (%lu bytes)", (unsigned long)imageData.length);
-    self.lastImageAt = [NSDate date];
-    [self addLog:[NSString stringWithFormat:@"Foto de IA recibida (%lu bytes)", (unsigned long)imageData.length]];
-    [[ClaudeBridge shared] handleGlassesImage:imageData];
-    [self notify];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSData *jpeg = [self jpegFrom:imageData];
+        // Solo se anota si parece cortada: se manda igual (Claude avisa si la ve dañada).
+        BOOL complete = [self isCompleteJPEG:jpeg];
+        self.lastImageAt = [NSDate date];
+        [self addLog:[NSString stringWithFormat:@"Foto de IA recibida (%lu bytes; %@)%@",
+                      (unsigned long)jpeg.length, [self transferSummary], complete ? @"" : @" POSIBLEMENTE INCOMPLETA"]];
+        [[ClaudeBridge shared] handleGlassesImage:jpeg];
+        [self notify];
+    });
 }
 
 @end

@@ -83,6 +83,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) NSUInteger streamSentences;
 @property (nonatomic, strong) NSMutableArray<AVSpeechUtterance *> *plainQueue;
 @property (nonatomic, strong) NSDate *questionSentAt;
+@property (nonatomic, copy) NSString *lastLoggedRoute;
 @end
 
 @implementation ClaudeBridge
@@ -119,6 +120,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(audioInterrupted:) name:AVAudioSessionInterruptionNotification object:nil];
         [nc addObserver:self selector:@selector(inputEngineChanged:) name:AVAudioEngineConfigurationChangeNotification object:nil];
+        [nc addObserver:self selector:@selector(audioRouteChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
     }
     return self;
 }
@@ -455,17 +457,34 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }];
 }
 
-/// Micrófono del iPhone + salida en alta calidad (A2DP) por los lentes: no hay cambio de perfil Bluetooth.
-- (BOOL)configureAudioSessionPhoneMic {
+/// Activa la sesión de audio. Con la app en segundo plano iOS no deja activar una sesión
+/// "exclusiva" (error !int, 560557684): en ese caso se reintenta como sesión que se mezcla
+/// con otras (y baja el volumen de la música mientras habla), que sí está permitida.
+- (BOOL)activateCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode
+                 options:(AVAudioSessionCategoryOptions)options what:(NSString *)what {
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *error = nil;
+    if ([session setCategory:category mode:mode options:options error:&error] && [session setActive:YES error:&error]) return YES;
+    if (error.code == AVAudioSessionErrorCodeCannotInterruptOthers && !(options & AVAudioSessionCategoryOptionMixWithOthers)) {
+        NSError *mixError = nil;
+        AVAudioSessionCategoryOptions mix = options | AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDuckOthers;
+        if ([session setCategory:category mode:mode options:mix error:&mixError] && [session setActive:YES error:&mixError]) {
+            [self log:[NSString stringWithFormat:@"Audio en segundo plano: %@ como sesión mezclable", what]];
+            return YES;
+        }
+        error = mixError;
+    }
+    [self logAudioError:error what:what];
+    return NO;
+}
+
+/// Micrófono del iPhone + salida en alta calidad (A2DP) por los lentes: no hay cambio de perfil Bluetooth.
+- (BOOL)configureAudioSessionPhoneMic {
     AVAudioSessionCategoryOptions opts = AVAudioSessionCategoryOptionAllowBluetoothA2DP |
                                          AVAudioSessionCategoryOptionDefaultToSpeaker;
-    if (![session setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts error:&error] ||
-        ![session setActive:YES error:&error]) {
-        [self logAudioError:error what:@"sesión (micrófono del iPhone)"];
-        return NO;
-    }
+    if (![self activateCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts
+                           what:@"sesión (micrófono del iPhone)"]) return NO;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
     for (AVAudioSessionPortDescription *port in session.availableInputs) {
         if ([port.portType isEqualToString:AVAudioSessionPortBuiltInMic]) { [session setPreferredInput:port error:nil]; break; }
     }
@@ -474,29 +493,29 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 /// Para hablar la respuesta: perfil de música (A2DP), suena mucho mejor que el de llamada.
 - (BOOL)configureAudioSessionForSpeaking {
-    if ([ClaudeBridge useiPhoneMic]) return [self configureAudioSessionPhoneMic];
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    NSError *error = nil;
-    if (![session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeSpokenAudio options:0 error:&error] ||
-        ![session setActive:YES error:&error]) {
-        [self logAudioError:error what:@"sesión para hablar"];
-        return NO;
+    BOOL ok = [ClaudeBridge useiPhoneMic]
+        ? [self configureAudioSessionPhoneMic]
+        : [self activateCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeSpokenAudio options:0
+                            what:@"sesión para hablar"];
+    if (!ok) {
+        // Última opción, sin "usar el parlante": así la voz sigue saliendo por los lentes.
+        AVAudioSessionCategoryOptions opts = AVAudioSessionCategoryOptionAllowBluetooth |
+                                             AVAudioSessionCategoryOptionAllowBluetoothA2DP;
+        ok = [self activateCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts
+                               what:@"sesión de respaldo para hablar"];
     }
-    return YES;
+    [self logOutputRoute];
+    return ok;
 }
 
 /// Para escuchar: perfil manos libres (HFP), usa el micrófono de los lentes.
 - (BOOL)configureAudioSessionForListening {
     if ([ClaudeBridge useiPhoneMic]) return [self configureAudioSessionPhoneMic];
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    NSError *error = nil;
     AVAudioSessionCategoryOptions opts = AVAudioSessionCategoryOptionAllowBluetooth |
                                          AVAudioSessionCategoryOptionDefaultToSpeaker;
-    if (![session setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts error:&error] ||
-        ![session setActive:YES error:&error]) {
-        [self logAudioError:error what:@"sesión para escuchar"];
-        return NO;
-    }
+    if (![self activateCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts
+                           what:@"sesión para escuchar"]) return NO;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
     BOOL hfp = NO;
     for (AVAudioSessionPortDescription *port in session.availableInputs) {
         if ([port.portType isEqualToString:AVAudioSessionPortBluetoothHFP]) {
@@ -507,6 +526,40 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
     if (!hfp) [self log:@"Micrófono de los lentes no disponible: se usa el del iPhone"];
     return YES;
+}
+
+/// Nombre legible de la salida de audio actual.
+- (NSString *)outputRouteName {
+    AVAudioSessionPortDescription *out = [AVAudioSession sharedInstance].currentRoute.outputs.firstObject;
+    if (!out) return @"ninguna";
+    NSString *t = out.portType;
+    if ([t isEqualToString:AVAudioSessionPortBluetoothA2DP]) return [NSString stringWithFormat:@"%@ (Bluetooth música)", out.portName];
+    if ([t isEqualToString:AVAudioSessionPortBluetoothHFP]) return [NSString stringWithFormat:@"%@ (Bluetooth llamada)", out.portName];
+    if ([t isEqualToString:AVAudioSessionPortBluetoothLE]) return [NSString stringWithFormat:@"%@ (Bluetooth LE)", out.portName];
+    if ([t isEqualToString:AVAudioSessionPortBuiltInSpeaker]) return @"parlante del iPhone";
+    if ([t isEqualToString:AVAudioSessionPortBuiltInReceiver]) return @"auricular del iPhone";
+    return out.portName ?: t;
+}
+
+/// Anota por dónde sale la voz (solo cuando cambia), para saber si se fue al parlante del iPhone.
+- (void)logOutputRoute {
+    NSString *name = [self outputRouteName];
+    if ([name isEqualToString:self.lastLoggedRoute]) return;
+    self.lastLoggedRoute = name;
+    BOOL background = [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
+    [self log:[NSString stringWithFormat:@"Salida de audio: %@%@", name, background ? @" (app en segundo plano)" : @""]];
+}
+
+- (void)audioRouteChanged:(NSNotification *)note {
+    NSInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] integerValue];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.busy) return;
+        NSString *before = self.lastLoggedRoute;
+        [self logOutputRoute];
+        if (![before isEqualToString:self.lastLoggedRoute]) {
+            [self log:[NSString stringWithFormat:@"La ruta de audio cambió (motivo %ld)", (long)reason]];
+        }
+    });
 }
 
 - (void)logAudioError:(NSError *)error what:(NSString *)what {
@@ -647,7 +700,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         self.waitingQuestion = question;
         [self setStatus:@"Esperando la foto de los lentes…"];
         __weak typeof(self) weakSelf = self;
-        self.waitTimer = [NSTimer scheduledTimerWithTimeInterval:10.0 repeats:NO block:^(NSTimer *t) {
+        self.waitTimer = [NSTimer scheduledTimerWithTimeInterval:15.0 repeats:NO block:^(NSTimer *t) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self.waitingForImage) return;
             self.waitingForImage = NO;
@@ -1251,7 +1304,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 /// configura una vez y las frases siguientes se encolan sin cortes.
 - (void)beginStreamSpeech {
     [self haltVoice];
-    if (![self configureAudioSessionForSpeaking]) [self configureAudioSessionForListening]; // última opción: el perfil de llamada
+    [self configureAudioSessionForSpeaking];  // si falla, ya probó el respaldo y lo anotó
     self.listenAfterSpeech = NO;
     self.followUpAfterSpeech = NO;
     self.streamingSpeech = YES;
@@ -1347,8 +1400,8 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 
 - (void)speak:(NSString *)text thenListen:(BOOL)listen followUp:(BOOL)followUp {
     [self stopTalking];
-    BOOL sessionOK = listen ? [self configureAudioSessionForListening] : [self configureAudioSessionForSpeaking];
-    if (!sessionOK && !listen) [self configureAudioSessionForListening]; // última opción: el perfil de llamada
+    if (listen) [self configureAudioSessionForListening];
+    else [self configureAudioSessionForSpeaking];  // si falla, ya probó el respaldo y lo anotó
     self.listenAfterSpeech = listen;
     self.followUpAfterSpeech = followUp;
     [self setStatus:listen ? @"…" : @"Hablando…"];

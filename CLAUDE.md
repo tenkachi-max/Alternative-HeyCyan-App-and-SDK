@@ -94,6 +94,10 @@ están en Objective-C.
   SDK lo ignora y lo maneja la app); 5 = batería; 0x71/0x72 = trozos de imagen.
 - La foto por Bluetooth llega como **JPEG de 512×384**. Hay que validar que empiece con FFD8 y
   termine con FFD9: si se piden dos transferencias a la vez, llega con franjas.
+- Fotos que no llegan (pasaba en la mayoría de los intentos): `GlassesHub` cuenta los trozos
+  0x71/0x72 y el registro anota "N trozos en X s; micrófono de …". El respaldo solo pide otra
+  foto si la transferencia está detenida (nunca a mitad de una). Sospecha sin confirmar: el
+  perfil de llamada (HFP) del micrófono de los lentes le quita ancho de banda a la transferencia.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
@@ -110,6 +114,11 @@ están en Objective-C.
   reintenta si cambia la ruta.
 - iOS puede negarse a abrir el micrófono con la app en segundo plano o el iPhone bloqueado. Ese
   error se anota en el registro como "con la app en segundo plano".
+- En segundo plano iOS no deja activar una sesión "exclusiva" (error `!int`, 560557684). Pasó al
+  salir de la app mientras respondía: la voz se fue al parlante del iPhone por el respaldo con
+  `DefaultToSpeaker`. `activateCategory:` reintenta como sesión mezclable (`MixWithOthers` +
+  `DuckOthers`) y el respaldo para hablar ya no usa `DefaultToSpeaker`. El registro anota
+  "Salida de audio: …" cada vez que cambia.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
   voz viejos. Si un estado puede quedar abierto, agrega un temporizador de seguridad: "se quedó
