@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var confirmHistory = false
     @State private var model = ClaudeBridge.model()
     @State private var followUp = ClaudeBridge.continueListening()
+    @State private var streaming = ClaudeBridge.streamingEnabled()
     @State private var hasKey = ClaudeBridge.apiKey() != nil
 
     private let models: [(String, String, String)] = [
@@ -74,6 +75,9 @@ struct SettingsView: View {
                     Toggle(isOn: $followUp) { rowLabel("ear.fill", "Seguir escuchando al responder") }
                         .tint(Theme.accent)
                         .onChange(of: followUp) { ClaudeBridge.setContinueListening($0) }
+                    Toggle(isOn: $streaming) { rowLabel("text.bubble.fill", "Hablar mientras escribe") }
+                        .tint(Theme.accent)
+                        .onChange(of: streaming) { ClaudeBridge.setStreamingEnabled($0) }
                 }
 
                 Section(header: Text("Voz")) {

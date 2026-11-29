@@ -5,6 +5,7 @@
 
 #import "ClaudeBridge.h"
 #import "ClaudeTools.h"
+#import "ClaudeStream.h"
 #import "LensSpeechPlayer.h"
 #import "GlassesHub.h"
 #import <AVFoundation/AVFoundation.h>
@@ -20,6 +21,7 @@ static NSString * const kModelDefaultsKey  = @"ClaudeBridgeModel";
 static NSString * const kFollowUpKey       = @"ClaudeBridgeContinueListening";
 static NSString * const kVoiceKey          = @"ClaudeBridgeVoiceIdentifier";
 static NSString * const kPhoneMicKey       = @"ClaudeBridgeUsePhoneMic";
+static NSString * const kStreamingKey      = @"ClaudeBridgeStreaming";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
@@ -65,6 +67,22 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) NSUInteger requestToken;     // invalida respuestas de preguntas canceladas
 @property (nonatomic, assign) BOOL thinking;               // esperando a la API o ejecutando herramientas
 @property (nonatomic, assign) NSInteger listenRestarts;
+// Streaming: la respuesta se dice por frases mientras llega.
+@property (nonatomic, strong) ClaudeStream *activeStream;
+@property (nonatomic, assign) BOOL streamingBroken;        // falló en esta sesión de la app: usar el modo normal
+@property (nonatomic, copy) NSString *currentQuestion;  // pregunta en curso (para guardarla si se corta)
+@property (nonatomic, strong) NSData *currentImage;
+@property (nonatomic, strong) NSMutableString *answerText;      // todo el texto de la respuesta (todas las vueltas)
+@property (nonatomic, strong) NSMutableString *pendingSpeech;   // texto que todavía no forma una frase completa
+@property (nonatomic, assign) BOOL streamingSpeech;        // se está diciendo la respuesta por frases
+@property (nonatomic, assign) BOOL streamSpeechClosed;     // ya no vendrán más frases
+@property (nonatomic, assign) BOOL streamPlainVoice;       // las frases van por la voz normal
+@property (nonatomic, assign) BOOL streamPlainStarted;
+@property (nonatomic, assign) BOOL streamMuted;            // la voz normal no arrancó: no decir más
+@property (nonatomic, assign) NSTimeInterval streamLeadIn;
+@property (nonatomic, assign) NSUInteger streamSentences;
+@property (nonatomic, strong) NSMutableArray<AVSpeechUtterance *> *plainQueue;
+@property (nonatomic, strong) NSDate *questionSentAt;
 @end
 
 @implementation ClaudeBridge
@@ -91,6 +109,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         _lastStatus = @"";
         _bgTask = UIBackgroundTaskInvalid;
         _mutableEntries = [NSMutableArray array];
+        _answerText = [NSMutableString string];
+        _pendingSpeech = [NSMutableString string];
+        _plainQueue = [NSMutableArray array];
+        [LensSpeechPlayer shared].logHandler = ^(NSString *line) {
+            [[GlassesHub shared] logEvent:[@"Voz: " stringByAppendingString:line]];
+        };
         [self loadEntries];
         NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
         [nc addObserver:self selector:@selector(audioInterrupted:) name:AVAudioSessionInterruptionNotification object:nil];
@@ -147,6 +171,16 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 + (void)setContinueListening:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:kFollowUpKey];
+}
+
++ (BOOL)streamingEnabled {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kStreamingKey];
+    return v ? [v boolValue] : YES;
+}
+
++ (void)setStreamingEnabled:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:kStreamingKey];
+    if (on) [ClaudeBridge shared].streamingBroken = NO;  // volver a intentarlo
 }
 
 + (BOOL)useiPhoneMic { return [[NSUserDefaults standardUserDefaults] boolForKey:kPhoneMicKey]; }
@@ -306,6 +340,14 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 /// Termina con un error: lo dice en voz alta o, si la pregunta fue escrita, lo deja como estado.
 - (void)failWith:(NSString *)message {
+    [self recordPartialAnswer:@"respuesta incompleta"];
+    if (self.streamingSpeech && !self.silentAnswer) {
+        // Ya estaba diciendo la respuesta: el aviso va al final, sin cortar lo que suena.
+        [self enqueueSentence:message];
+        self.followUpAfterSpeech = NO;
+        [self closeStreamSpeech];
+        return;
+    }
     if (self.silentAnswer) {
         self.silentAnswer = NO;
         [self finishWithStatus:message];
@@ -325,6 +367,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         self.followUpAfterSpeech = NO;
         self.queuedImage = nil;
         self.requestToken++;   // si había una pregunta en curso, su respuesta se descarta
+        [self.activeStream cancel];
+        self.activeStream = nil;
         if (self.talking) [self stopTalking];
         [self finishWithStatus:@""];
     });
@@ -689,6 +733,13 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     self.thinking = YES;
     self.listenRestarts = 0;
     NSUInteger token = ++self.requestToken;
+    [self.activeStream cancel];
+    self.activeStream = nil;
+    self.currentQuestion = question;
+    self.currentImage = image;
+    [self.answerText setString:@""];
+    [self.pendingSpeech setString:@""];
+    self.questionSentAt = [NSDate date];
     // Si no va foto, decirlo explícitamente para que el modelo no describa fotos anteriores.
     NSString *sentQuestion = image ? question
         : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, pídeme que haga el gesto de foto.]"];
@@ -719,36 +770,154 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     return code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529;
 }
 
-- (void)sendMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
-             attempt:(NSInteger)attempt token:(NSUInteger)token {
-    NSDictionary *body = @{ @"model": [ClaudeBridge model],
-                            @"max_tokens": @1500,
-                            @"system": @[ @{ @"type": @"text", @"text": [self systemPrompt],
-                                             @"cache_control": @{ @"type": @"ephemeral" } } ],
-                            @"tools": [self tools],
-                            @"messages": messages };
+- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream {
+    NSMutableDictionary *body = [@{ @"model": [ClaudeBridge model],
+                                    @"max_tokens": @1500,
+                                    @"system": @[ @{ @"type": @"text", @"text": [self systemPrompt],
+                                                     @"cache_control": @{ @"type": @"ephemeral" } } ],
+                                    @"tools": [self tools],
+                                    @"messages": messages } mutableCopy];
+    if (stream) body[@"stream"] = @YES;
     NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-    if (!bodyData) { self.thinking = NO; [self speak:@"No pude preparar la pregunta." thenListen:NO followUp:NO]; return; }
+    if (!bodyData) return nil;
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:kAPIURL]];
     req.HTTPMethod = @"POST";
-    req.timeoutInterval = 90;
+    // Con streaming es el tiempo máximo sin recibir nada (la API manda "ping" mientras trabaja).
+    req.timeoutInterval = stream ? 60 : 90;
     [req setValue:@"application/json" forHTTPHeaderField:@"content-type"];
+    if (stream) [req setValue:@"text/event-stream" forHTTPHeaderField:@"accept"];
     [req setValue:@"2023-06-01" forHTTPHeaderField:@"anthropic-version"];
     [req setValue:[ClaudeBridge apiKey] ?: @"" forHTTPHeaderField:@"x-api-key"];
     req.HTTPBody = bodyData;
+    return req;
+}
+
+/// Una vuelta de la conversación: con streaming si está activo y funcionando; si no, la llamada normal.
+- (void)sendMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
+             attempt:(NSInteger)attempt token:(NSUInteger)token {
+    if ([ClaudeBridge streamingEnabled] && !self.streamingBroken) {
+        [self streamMessages:messages question:question image:image round:round attempt:attempt token:token];
+    } else {
+        [self postMessages:messages question:question image:image round:round attempt:attempt token:token];
+    }
+}
+
+- (void)retryMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
+              attempt:(NSInteger)attempt token:(NSUInteger)token reason:(NSString *)reason {
+    [self log:[NSString stringWithFormat:@"Reintentando (%@)", reason]];
+    if (!self.streamingSpeech) [self setStatus:@"Reintentando…"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((attempt + 1) * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token != self.requestToken) return;
+        [self sendMessages:messages question:question image:image round:round attempt:attempt + 1 token:token];
+    });
+}
+
+#pragma mark Con streaming
+
+- (void)streamMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
+               attempt:(NSInteger)attempt token:(NSUInteger)token {
+    NSMutableURLRequest *req = [self requestForMessages:messages stream:YES];
+    if (!req) { self.thinking = NO; [self failWith:@"No pude preparar la pregunta."]; return; }
+
+    ClaudeStream *stream = [[ClaudeStream alloc] initWithRequest:req];
+    [self.activeStream cancel];
+    self.activeStream = stream;
+    __weak typeof(self) weakSelf = self;
+    stream.logHandler = ^(NSString *line) { [weakSelf log:line]; };
+    stream.blockStartHandler = ^(NSDictionary *block) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || token != self.requestToken) return;
+        if ([block[@"type"] isEqual:@"server_tool_use"]) [self setStatus:@"Buscando en internet…"];
+    };
+    stream.textHandler = ^(NSString *delta) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || token != self.requestToken) return;
+        [self.answerText appendString:delta];
+        if (!self.silentAnswer) {
+            [self.pendingSpeech appendString:delta];
+            [self speakReadySentences:NO];
+        }
+    };
+    stream.completion = ^(NSDictionary *message, NSInteger status, NSDictionary *errorBody, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || token != self.requestToken) return;
+        if (self.activeStream == stream) self.activeStream = nil;
+        if (message) {
+            NSArray *blocks = [message[@"content"] isKindOfClass:[NSArray class]] ? message[@"content"] : @[];
+            NSString *stop = [message[@"stop_reason"] isKindOfClass:[NSString class]] ? message[@"stop_reason"] : @"";
+            [self handleBlocks:blocks stop:stop messages:messages question:question image:image round:round
+                         token:token streamed:YES];
+            return;
+        }
+        [self streamFailed:status body:errorBody error:error textInRound:stream.receivedText
+                  messages:messages question:question image:image round:round attempt:attempt token:token];
+    };
+    [stream start];
+}
+
+- (void)streamFailed:(NSInteger)status body:(NSDictionary *)body error:(NSError *)error textInRound:(BOOL)textInRound
+            messages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
+             attempt:(NSInteger)attempt token:(NSUInteger)token {
+    BOOL streamError = [error.domain isEqualToString:ClaudeStreamErrorDomain];
+    BOOL sseErrorEvent = streamError && error.code == ClaudeStreamErrorEvent;
+    NSDictionary *apiError = [body[@"error"] isKindOfClass:[NSDictionary class]] ? body[@"error"] : nil;
+    NSString *apiErrorType = [apiError[@"type"] isKindOfClass:[NSString class]] ? apiError[@"type"] : @"";
+    NSString *reason = error ? error.localizedDescription : [NSString stringWithFormat:@"HTTP %ld", (long)status];
+
+    if (textInRound) {
+        // Ya se estaba diciendo esta parte: repetir la vuelta repetiría lo dicho. Se termina aquí.
+        [self log:[NSString stringWithFormat:@"La respuesta se cortó a la mitad (%@)", reason]];
+        self.thinking = NO;
+        [self speakReadySentences:YES];
+        [self failWith:@"Se cortó la conexión. Pregúntame de nuevo si quieres el resto."];
+        return;
+    }
+    if (streamError && !sseErrorEvent) {
+        // El streaming en sí no funcionó (llegó algo que no se pudo leer o se cortó sin terminar):
+        // repetir esta vuelta sin streaming y seguir así hasta que se reinicie la app.
+        self.streamingBroken = YES;
+        [self log:[NSString stringWithFormat:@"El streaming falló (%@): se usa el modo normal", reason]];
+        [self postMessages:messages question:question image:image round:round attempt:attempt token:token];
+        return;
+    }
+    BOOL retryable = sseErrorEvent
+        ? ([apiErrorType isEqualToString:@"overloaded_error"] || [apiErrorType isEqualToString:@"api_error"] ||
+           [apiErrorType isEqualToString:@"rate_limit_error"])
+        : [self isRetryable:status error:error];
+    if (attempt < 2 && retryable) {
+        [self retryMessages:messages question:question image:image round:round attempt:attempt token:token
+                     reason:sseErrorEvent ? apiErrorType : reason];
+        return;
+    }
+    self.thinking = NO;
+    if (error && !streamError) {
+        [self log:[NSString stringWithFormat:@"Sin conexión: %@", error.localizedDescription]];
+        [self failWith:@"No pude conectarme. Revisa tu internet."];
+        return;
+    }
+    NSInteger code = status;
+    if (sseErrorEvent) {
+        code = [apiErrorType isEqualToString:@"overloaded_error"] ? 529
+             : [apiErrorType isEqualToString:@"rate_limit_error"] ? 429 : 500;
+    }
+    [self handleAPIError:code json:body];
+}
+
+#pragma mark Sin streaming
+
+- (void)postMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
+             attempt:(NSInteger)attempt token:(NSUInteger)token {
+    NSMutableURLRequest *req = [self requestForMessages:messages stream:NO];
+    if (!req) { self.thinking = NO; [self failWith:@"No pude preparar la pregunta."]; return; }
 
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self.requestToken) return;  // la pregunta se canceló mientras tanto
             NSInteger code = error ? 0 : [(NSHTTPURLResponse *)response statusCode];
             if ((error || code != 200) && attempt < 2 && [self isRetryable:code error:error]) {
-                [self log:[NSString stringWithFormat:@"Reintentando (%@)", error ? error.localizedDescription : [NSString stringWithFormat:@"HTTP %ld", (long)code]]];
-                [self setStatus:@"Reintentando…"];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((attempt + 1) * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (token != self.requestToken) return;
-                    [self sendMessages:messages question:question image:image round:round attempt:attempt + 1 token:token];
-                });
+                [self retryMessages:messages question:question image:image round:round attempt:attempt token:token
+                             reason:error ? error.localizedDescription : [NSString stringWithFormat:@"HTTP %ld", (long)code]];
                 return;
             }
             if (error) {
@@ -763,60 +932,169 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                 [self handleAPIError:code json:json];
                 return;
             }
-
             NSArray *blocks = [json[@"content"] isKindOfClass:[NSArray class]] ? json[@"content"] : @[];
             NSString *stop = [json[@"stop_reason"] isKindOfClass:[NSString class]] ? json[@"stop_reason"] : @"";
-
-            if ([stop isEqualToString:@"pause_turn"] && round < kMaxRounds) {
-                NSMutableArray *next = [messages mutableCopy];
-                [next addObject:@{ @"role": @"assistant", @"content": blocks }];
-                [self setStatus:@"Buscando en internet…"];
-                [self sendMessages:next question:question image:image round:round + 1 attempt:0 token:token];
-                return;
-            }
-
-            if ([stop isEqualToString:@"tool_use"] && round < kMaxRounds) {
-                NSMutableArray *next = [messages mutableCopy];
-                [next addObject:@{ @"role": @"assistant", @"content": blocks }];
-                [self runToolsIn:blocks completion:^(NSArray *results) {
-                    if (token != self.requestToken) return;
-                    [next addObject:@{ @"role": @"user", @"content": results }];
-                    [self setStatus:@"Pensando…"];
-                    [self sendMessages:next question:question image:image round:round + 1 attempt:0 token:token];
-                }];
-                return;
-            }
-
-            NSMutableString *answer = [NSMutableString string];
-            for (NSDictionary *block in blocks) {
-                if ([block isKindOfClass:[NSDictionary class]] && [block[@"type"] isEqual:@"text"]) {
-                    id t = block[@"text"];
-                    if ([t isKindOfClass:[NSString class]]) [answer appendString:t];
-                }
-            }
-            self.thinking = NO;
-            NSString *clean = [self cleanForSpeech:answer];
-            if (clean.length == 0) clean = @"Listo.";
-
-            NSString *historyQuestion = image ? [NSString stringWithFormat:@"%@ (con una foto de los lentes)", question] : question;
-            NSString *historyAnswer = clean;
-            if (self.actionsThisTurn.count) {
-                historyAnswer = [NSString stringWithFormat:@"%@ [Acciones realizadas: %@]", clean, [self.actionsThisTurn componentsJoinedByString:@"; "]];
-            }
-            [self.history addObject:@{ @"role": @"user", @"content": historyQuestion }];
-            [self.history addObject:@{ @"role": @"assistant", @"content": historyAnswer }];
-            while (self.history.count > kMaxHistory) [self.history removeObjectsInRange:NSMakeRange(0, 2)];
-
-            [self addEntryQuestion:question answer:clean image:image actions:self.actionsThisTurn];
-            NSLog(@"[ClaudeBridge] respuesta: %@", clean);
-            if (self.silentAnswer) {
-                self.silentAnswer = NO;
-                [self finishWithStatus:@""];
-            } else {
-                [self speak:clean thenListen:NO followUp:[ClaudeBridge continueListening]];
-            }
+            [self handleBlocks:blocks stop:stop messages:messages question:question image:image round:round
+                         token:token streamed:NO];
         });
     }] resume];
+}
+
+#pragma mark Respuesta
+
+/// Qué hacer con una respuesta completa: seguir con herramientas, continuar la búsqueda o terminar.
+- (void)handleBlocks:(NSArray *)blocks stop:(NSString *)stop messages:(NSArray *)messages question:(NSString *)question
+               image:(NSData *)image round:(NSInteger)round token:(NSUInteger)token streamed:(BOOL)streamed {
+    if ([stop isEqualToString:@"pause_turn"] && round < kMaxRounds) {
+        // Los bloques (server_tool_use, web_search_tool_result…) vuelven tal cual para que la API siga.
+        NSMutableArray *next = [messages mutableCopy];
+        [next addObject:@{ @"role": @"assistant", @"content": blocks }];
+        [self setStatus:@"Buscando en internet…"];
+        [self sendMessages:next question:question image:image round:round + 1 attempt:0 token:token];
+        return;
+    }
+
+    if ([stop isEqualToString:@"tool_use"] && round < kMaxRounds) {
+        // Lo que dijo antes de usar la herramienta ("Te lo anoto") se dice completo ahora.
+        if (streamed && !self.silentAnswer) [self speakReadySentences:YES];
+        NSMutableArray *next = [messages mutableCopy];
+        [next addObject:@{ @"role": @"assistant", @"content": blocks }];
+        [self runToolsIn:blocks completion:^(NSArray *results) {
+            if (token != self.requestToken) return;
+            [next addObject:@{ @"role": @"user", @"content": results }];
+            if (!self.streamingSpeech) [self setStatus:@"Pensando…"];
+            [self sendMessages:next question:question image:image round:round + 1 attempt:0 token:token];
+        }];
+        return;
+    }
+
+    if (!streamed) {
+        NSMutableString *text = [NSMutableString string];
+        for (NSDictionary *block in blocks) {
+            if ([block isKindOfClass:[NSDictionary class]] && [block[@"type"] isEqual:@"text"]) {
+                id t = block[@"text"];
+                if ([t isKindOfClass:[NSString class]]) [text appendString:t];
+            }
+        }
+        [self.answerText appendString:text];
+        // Si una vuelta anterior ya se estaba diciendo por frases, esta sigue en la misma cola.
+        if (self.streamingSpeech) [self.pendingSpeech appendString:text];
+    }
+    if (![stop isEqualToString:@"end_turn"]) [self log:[NSString stringWithFormat:@"Respuesta terminó por %@", stop.length ? stop : @"?"]];
+    [self completeAnswerForQuestion:question image:image];
+}
+
+- (void)completeAnswerForQuestion:(NSString *)question image:(NSData *)image {
+    self.thinking = NO;
+    if (!self.silentAnswer && self.pendingSpeech.length) [self speakReadySentences:YES];
+    NSString *clean = [self cleanForSpeech:self.answerText];
+    if (clean.length == 0) clean = @"Listo.";
+    [self recordAnswer:clean question:question image:image];
+    NSLog(@"[ClaudeBridge] respuesta: %@", clean);
+
+    if (self.silentAnswer) {
+        self.silentAnswer = NO;
+        [self finishWithStatus:@""];
+    } else if (self.streamingSpeech) {
+        if (self.questionSentAt) {
+            [self log:[NSString stringWithFormat:@"Respuesta completa en %.1f s (%lu frases)",
+                       -[self.questionSentAt timeIntervalSinceNow], (unsigned long)self.streamSentences]];
+        }
+        self.followUpAfterSpeech = [ClaudeBridge continueListening];
+        [self setStatus:@"Hablando…"];
+        [self closeStreamSpeech];
+    } else {
+        [self speak:clean thenListen:NO followUp:[ClaudeBridge continueListening]];
+    }
+}
+
+/// Guarda la pregunta y la respuesta en el contexto de la conversación y en el historial.
+- (void)recordAnswer:(NSString *)answer question:(NSString *)question image:(NSData *)image {
+    NSString *historyQuestion = image ? [NSString stringWithFormat:@"%@ (con una foto de los lentes)", question] : question;
+    NSString *historyAnswer = answer;
+    if (self.actionsThisTurn.count) {
+        historyAnswer = [NSString stringWithFormat:@"%@ [Acciones realizadas: %@]", answer, [self.actionsThisTurn componentsJoinedByString:@"; "]];
+    }
+    [self.history addObject:@{ @"role": @"user", @"content": historyQuestion }];
+    [self.history addObject:@{ @"role": @"assistant", @"content": historyAnswer }];
+    while (self.history.count > kMaxHistory) [self.history removeObjectsInRange:NSMakeRange(0, 2)];
+
+    [self addEntryQuestion:question answer:answer image:image actions:self.actionsThisTurn];
+    self.currentQuestion = nil;
+    self.currentImage = nil;
+}
+
+/// Si la respuesta se cortó a la mitad, guardar lo que alcanzó a llegar.
+- (void)recordPartialAnswer:(NSString *)note {
+    if (!self.currentQuestion) return;
+    NSString *clean = [self cleanForSpeech:self.answerText];
+    if (clean.length == 0) return;
+    [self recordAnswer:[NSString stringWithFormat:@"%@ (%@)", clean, note] question:self.currentQuestion image:self.currentImage];
+}
+
+#pragma mark Frases
+
+static BOOL ClaudeCharIn(unichar c, NSString *set) {
+    return [set rangeOfString:[NSString stringWithCharacters:&c length:1]].location != NSNotFound;
+}
+
+/// ¿El punto en la posición i cierra una abreviatura ("Sr.", "Av.", una inicial) y no una frase?
+- (BOOL)isAbbreviationAt:(NSUInteger)i inText:(NSString *)s from:(NSUInteger)start {
+    if ([s characterAtIndex:i] != '.') return NO;
+    NSUInteger b = i;
+    while (b > start && [[NSCharacterSet letterCharacterSet] characterIsMember:[s characterAtIndex:b - 1]]) b--;
+    if (b == i) return NO;
+    NSString *word = [s substringWithRange:NSMakeRange(b, i - b)];
+    if (word.length == 1 && [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:[word characterAtIndex:0]]) return YES;
+    static NSSet *abbrev;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        abbrev = [NSSet setWithArray:@[@"sr", @"sra", @"srta", @"dr", @"dra", @"av", @"avda", @"ud", @"uds", @"aprox",
+                                       @"prof", @"ing", @"lic", @"núm", @"nro", @"n", @"no", @"pág", @"ej", @"vs", @"cía", @"depto", @"st"]];
+    });
+    return [abbrev containsObject:word.lowercaseString];
+}
+
+/// Saca de pendingSpeech las frases completas. Una frase termina en . ! ? … seguido de un
+/// espacio (o en un salto de línea). Con all, también lo que quede al final.
+- (NSArray<NSString *> *)takeSentences:(BOOL)all {
+    NSString *s = [self.pendingSpeech copy];
+    NSCharacterSet *ws = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSUInteger start = 0, len = s.length;
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = [s characterAtIndex:i];
+        NSUInteger cut = NSNotFound;
+        if (c == '\n') {
+            cut = i + 1;
+        } else if (ClaudeCharIn(c, @".!?…")) {
+            NSUInteger j = i + 1;
+            while (j < len && ClaudeCharIn([s characterAtIndex:j], @"\"'»”’)]")) j++;
+            // Si el texto termina justo en el punto, todavía no se sabe si sigue (por ejemplo "3." antes de "5").
+            if (j < len && [ws characterIsMember:[s characterAtIndex:j]] && ![self isAbbreviationAt:i inText:s from:start]) cut = j;
+        }
+        if (cut == NSNotFound) continue;
+        NSString *piece = [[s substringWithRange:NSMakeRange(start, cut - start)] stringByTrimmingCharactersInSet:ws];
+        if (piece.length >= 3 || c == '\n') {
+            if (piece.length) [out addObject:piece];
+            start = cut;
+        }
+    }
+    if (all && start < len) {
+        NSString *rest = [[s substringFromIndex:start] stringByTrimmingCharactersInSet:ws];
+        if (rest.length) [out addObject:rest];
+        start = len;
+    }
+    [self.pendingSpeech deleteCharactersInRange:NSMakeRange(0, start)];
+    return out;
+}
+
+- (void)speakReadySentences:(BOOL)all {
+    if (self.silentAnswer) { [self.pendingSpeech setString:@""]; return; }
+    for (NSString *sentence in [self takeSentences:all]) {
+        NSString *clean = [self cleanForSpeech:sentence];
+        if (clean.length) [self enqueueSentence:clean];
+    }
 }
 
 /// Ejecuta en orden las herramientas del iPhone que pidió Claude.
@@ -941,12 +1219,130 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     return u;
 }
 
-- (void)stopTalking {
+/// Calla la voz (optimizada y normal) sin tocar la pregunta en curso.
+- (void)haltVoice {
     self.speechToken++;
     self.talking = NO;
     [self.speechWatchdog invalidate]; self.speechWatchdog = nil;
     [[LensSpeechPlayer shared] stop];
     if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+}
+
+- (void)stopTalking {
+    if (self.streamingSpeech) {
+        // Se corta una respuesta que todavía está llegando: también se descarta el resto.
+        self.streamingSpeech = NO;
+        [self.plainQueue removeAllObjects];
+        if (self.thinking) {
+            self.requestToken++;
+            [self.activeStream cancel];
+            self.activeStream = nil;
+            self.thinking = NO;
+            [self log:@"Respuesta interrumpida mientras llegaba"];
+            [self recordPartialAnswer:@"respuesta interrumpida"];
+        }
+    }
+    [self haltVoice];
+}
+
+#pragma mark Voz por frases (streaming)
+
+/// Empieza a decir la respuesta con la primera frase lista. La sesión de audio se
+/// configura una vez y las frases siguientes se encolan sin cortes.
+- (void)beginStreamSpeech {
+    [self haltVoice];
+    if (![self configureAudioSessionForSpeaking]) [self configureAudioSessionForListening]; // última opción: el perfil de llamada
+    self.listenAfterSpeech = NO;
+    self.followUpAfterSpeech = NO;
+    self.streamingSpeech = YES;
+    self.streamSpeechClosed = NO;
+    self.streamPlainVoice = ![LensSpeechPlayer enhancedVoice];
+    self.streamPlainStarted = NO;
+    self.streamMuted = NO;
+    self.streamSentences = 0;
+    [self.plainQueue removeAllObjects];
+    self.talking = YES;
+    [self setStatus:@"Hablando…"];
+    if (self.questionSentAt) {
+        [self log:[NSString stringWithFormat:@"Primera frase lista en %.1f s", -[self.questionSentAt timeIntervalSinceNow]]];
+    }
+    // Pausa inicial: da tiempo a que el Bluetooth cambie de perfil sin cortar la primera palabra.
+    self.streamLeadIn = [ClaudeBridge useiPhoneMic] ? 0.12 : 0.35;
+    if (self.streamPlainVoice) return;
+
+    NSUInteger t = self.speechToken;
+    [[LensSpeechPlayer shared] beginQueueWithLeadIn:self.streamLeadIn completion:^(BOOL ok, NSArray<AVSpeechUtterance *> *unspoken) {
+        if (t != self.speechToken || !self.streamingSpeech) return;
+        if (ok) { [self streamSpeechFinished]; return; }
+        [self log:[NSString stringWithFormat:@"Voz optimizada no disponible en este momento: se usa la normal (%lu frases pendientes)",
+                   (unsigned long)unspoken.count]];
+        self.streamPlainVoice = YES;
+        for (AVSpeechUtterance *u in unspoken) [self speakPlainQueued:u.speechString];
+        [self checkPlainStreamDone];
+    }];
+}
+
+- (void)enqueueSentence:(NSString *)sentence {
+    if (self.silentAnswer) return;
+    if (!self.streamingSpeech) [self beginStreamSpeech];
+    if (self.streamSpeechClosed) return;
+    self.streamSentences++;
+    if (self.streamMuted) return;
+    if (self.streamPlainVoice) [self speakPlainQueued:sentence];
+    else [[LensSpeechPlayer shared] enqueue:[self utteranceFor:sentence]];
+}
+
+/// No vendrán más frases: al terminar de sonar sigue speechEnded (escuchar de nuevo, etc.).
+- (void)closeStreamSpeech {
+    if (!self.streamingSpeech) return;
+    self.streamSpeechClosed = YES;
+    // Seguro: si la voz no avisa que terminó (audio trabado), no quedarse "hablando" para siempre.
+    // Unos 0,1 s por letra de toda la respuesta, más margen: siempre más de lo que tarda en decirse.
+    NSUInteger t = self.speechToken;
+    NSTimeInterval limit = 20.0 + 0.1 * (self.answerText.length + 120);
+    __weak typeof(self) weakSelf = self;
+    [NSTimer scheduledTimerWithTimeInterval:limit repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || t != self.speechToken || !self.streamingSpeech) return;
+        [self log:@"La voz se quedó trabada al responder: se cierra"];
+        [self stopTalking];
+        [self finishWithStatus:@""];
+    }];
+    if (self.streamPlainVoice || self.streamMuted) [self checkPlainStreamDone];
+    else [[LensSpeechPlayer shared] finishQueue];
+}
+
+/// Voz normal: AVSpeechSynthesizer ya encola las frases por sí mismo.
+- (void)speakPlainQueued:(NSString *)text {
+    AVSpeechUtterance *u = [self utteranceFor:text];
+    BOOL first = !self.streamPlainStarted;
+    if (first) { u.preUtteranceDelay = self.streamLeadIn; self.streamPlainStarted = YES; }
+    [self.plainQueue addObject:u];
+    [self.synth speakUtterance:u];
+    if (!first) return;
+    // Si la voz no arranca (audio ocupado, sesión rechazada), no quedarse esperando para siempre.
+    NSUInteger t = self.speechToken;
+    __weak typeof(self) weakSelf = self;
+    [self.speechWatchdog invalidate];
+    self.speechWatchdog = [NSTimer scheduledTimerWithTimeInterval:5.0 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || t != self.speechToken || !self.streamingSpeech || self.synth.isSpeaking) return;
+        [self log:@"La voz no arrancó"];
+        self.streamMuted = YES;
+        [self.plainQueue removeAllObjects];
+        [self checkPlainStreamDone];
+    }];
+}
+
+- (void)checkPlainStreamDone {
+    if (self.streamingSpeech && self.streamSpeechClosed && self.plainQueue.count == 0) [self streamSpeechFinished];
+}
+
+- (void)streamSpeechFinished {
+    if (!self.streamingSpeech) return;
+    self.streamingSpeech = NO;
+    [self.plainQueue removeAllObjects];
+    [self speechEnded];
 }
 
 - (void)speak:(NSString *)text thenListen:(BOOL)listen followUp:(BOOL)followUp {
@@ -990,10 +1386,20 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didStartSpeechUtterance:(AVSpeechUtterance *)utterance {
-    if (utterance == self.currentUtterance) { [self.speechWatchdog invalidate]; self.speechWatchdog = nil; }
+    if (utterance == self.currentUtterance ||
+        (self.streamingSpeech && [self.plainQueue indexOfObjectIdenticalTo:utterance] != NSNotFound)) {
+        [self.speechWatchdog invalidate]; self.speechWatchdog = nil;
+    }
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+    if (self.streamingSpeech) {
+        NSUInteger i = [self.plainQueue indexOfObjectIdenticalTo:utterance];
+        if (i == NSNotFound) return;
+        [self.plainQueue removeObjectAtIndex:i];
+        [self checkPlainStreamDone];
+        return;
+    }
     if (utterance != self.currentUtterance || !self.talking) return;
     [self speechEnded];
 }
@@ -1004,6 +1410,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 /// Terminó de hablar: decidir qué sigue (escuchar, usar una foto en espera, seguir conversando o terminar).
 - (void)speechEnded {
+    self.streamingSpeech = NO;
     [self.speechWatchdog invalidate]; self.speechWatchdog = nil;
     self.currentUtterance = nil;
     self.talking = NO;
@@ -1034,7 +1441,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     NSInteger type = [note.userInfo[AVAudioSessionInterruptionTypeKey] integerValue];
     if (type != AVAudioSessionInterruptionTypeBegan) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.busy || self.thinking) return;  // si está pensando, la respuesta sigue llegando
+        // Si está pensando (y todavía no habla), la respuesta sigue llegando.
+        if (!self.busy || (self.thinking && !self.talking)) return;
         [self log:@"Audio interrumpido (llamada, Siri u otra app)"];
         if (self.listening) { self.pendingImage = nil; [self cancelListening]; }
         self.listenAfterSpeech = NO;
@@ -1066,6 +1474,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 #pragma mark - Estado
 
 - (void)finishWithStatus:(NSString *)status {
+    if (self.streamingSpeech) [self stopTalking];
+    self.currentQuestion = nil;
+    self.currentImage = nil;
     self.silentAnswer = NO;
     self.thinking = NO;
     self.busy = NO;

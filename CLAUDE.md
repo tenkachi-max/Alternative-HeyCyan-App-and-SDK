@@ -72,8 +72,9 @@ están en Objective-C.
 |---|---|
 | `GlassesHub.h/.m` | Conexión con los lentes (QCSDK): estado, batería, fotos/videos, Wi-Fi, botones, registro de eventos. Es el delegado de `QCCentralManager` y `QCSDKManager`. |
 | `ClaudeBridge.h/.m` | El asistente: escucha (SFSpeechRecognizer es-CL), llama a la API de Claude con herramientas, habla la respuesta y guarda el historial en `Documents/claude_historial.json` y `Documents/capturas/`. |
+| `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. |
-| `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Si falla, ClaudeBridge vuelve a la voz normal. |
+| `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
 | `LentesUI.swift` | Raíz y barra de pestañas flotante (Dispositivos / Galería / IA / Ajustes), componentes compartidos. |
 | `DevicesView.swift` | Inicio: estado de los lentes y acciones rápidas. |
@@ -129,16 +130,16 @@ están en Objective-C.
 
 ## Funciones pendientes (en este orden)
 
-1. **Hablar mientras Claude escribe (streaming).** Usar `"stream": true` y leer los eventos SSE
-   (`content_block_start/delta/stop`, `message_delta`).
-   - Cortar el texto en frases y encolarlas para hablarlas apenas estén listas.
-     `LensSpeechPlayer` hoy dice una frase a la vez: hay que darle una cola que no reinicie el
-     motor entre frases.
-   - Ojo con `tool_use`: acumular `input_json_delta`. Los bloques `server_tool_use` y
-     `web_search_tool_result` deben volver **tal cual** en el siguiente turno. También pueden
-     venir `citations_delta`, que no se leen en voz alta.
-   - Mantener los reintentos y los tokens de cancelación. Si el streaming falla, volver al modo
-     sin streaming.
+1. ~~**Hablar mientras Claude escribe (streaming).**~~ Hecho (falta que el usuario lo pruebe).
+   - `ClaudeBridge` corta el texto en frases (`takeSentences`: . ! ? … seguido de espacio, o salto
+     de línea; respeta abreviaturas como "Sr." y números como "3.5") y las encola apenas están.
+   - Si se corta antes de que llegue texto: reintenta igual que antes. Si el problema es el
+     streaming en sí (evento ilegible, se cortó sin `message_stop`), repite la vuelta sin
+     streaming y sigue así hasta reiniciar la app. Si ya se estaba diciendo, termina con un aviso
+     y guarda la respuesta parcial.
+   - Interrumpir mientras habla (botón, foto nueva, "Detener") también cancela la llamada.
+   - Ajuste "Hablar mientras escribe" (Ajustes → IA) para apagarlo. El registro anota "Primera
+     frase lista en X s".
 2. **Voz en la nube** (ElevenLabs u OpenAI TTS), con su propia clave en el llavero.
    - Ajuste para elegir proveedor y voz. Pedir PCM o un formato que se pueda reproducir al vuelo
      y pasarlo por la misma cadena de efectos.

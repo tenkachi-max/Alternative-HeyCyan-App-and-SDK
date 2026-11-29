@@ -66,6 +66,10 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 /// Dice una frase de prueba con la voz actual.
 - (void)previewVoice;
 + (void)setContinueListening:(BOOL)on;
+/// Empezar a hablar apenas Claude escribe la primera frase (streaming). Por defecto sí.
+/// Si el streaming falla, la app vuelve sola al modo normal hasta que se reinicie.
++ (BOOL)streamingEnabled;
++ (void)setStreamingEnabled:(BOOL)on;
 /// Escuchar con el micrófono del iPhone: el audio de los lentes queda siempre en alta calidad
 /// (sin pasar al perfil de llamada) y responde más rápido. Por defecto NO (micrófono de los lentes).
 + (BOOL)useiPhoneMic;

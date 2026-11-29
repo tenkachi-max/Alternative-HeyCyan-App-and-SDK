@@ -10,8 +10,8 @@ static NSString * const kRateKey     = @"LensVoiceRate";
 static NSString * const kGainKey     = @"LensVoiceExtraGain";
 static NSString * const kClarityKey  = @"LensVoiceClarity";
 
-static const NSTimeInterval kFirstBufferTimeout = 4.0;  // si la voz no se genera, usar la normal
-static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = terminó de generarse
+static const NSTimeInterval kFirstBufferTimeout = 4.0;  // si la frase no se genera, usar la voz normal
+static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = la frase terminó de generarse
 
 @interface LensSpeechPlayer ()
 @property (nonatomic, strong) AVSpeechSynthesizer *synth;
@@ -19,15 +19,20 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
 @property (nonatomic, strong, nullable) AVAudioPlayerNode *player;
 @property (nonatomic, strong, nullable) AVAudioFormat *graphFormat;
 @property (nonatomic, strong, nullable) AVAudioConverter *converter;
-@property (nonatomic, copy, nullable) void (^completion)(BOOL played);
+@property (nonatomic, copy, nullable) void (^completion)(BOOL ok, NSArray<AVSpeechUtterance *> *unspoken);
 @property (nonatomic, strong, nullable) NSTimer *watchdog;
-@property (nonatomic, assign) NSUInteger token;
+@property (nonatomic, assign) NSUInteger token;          // cambia con cada cola nueva o con stop
 @property (nonatomic, assign) NSTimeInterval leadIn;
-@property (nonatomic, assign) BOOL gotAudio;
-@property (nonatomic, assign) BOOL generationEnded;
-@property (nonatomic, assign) NSInteger pendingBuffers;
+@property (nonatomic, assign) BOOL queueOpen;            // hay una cola en curso
+@property (nonatomic, assign) BOOL queueClosed;          // no vendrán más frases
+@property (nonatomic, assign) BOOL anyAudio;             // ya se generó audio de alguna frase
+@property (nonatomic, strong) NSMutableArray<AVSpeechUtterance *> *pending;  // frases por generar
+@property (nonatomic, strong, nullable) AVSpeechUtterance *current;         // frase que se está generando
+@property (nonatomic, assign) BOOL currentGotAudio;
+@property (nonatomic, assign) NSUInteger sentenceToken;  // descarta búferes de una frase abandonada
+@property (nonatomic, assign) NSInteger pendingBuffers;  // programados y aún no reproducidos (incluye silencios)
+@property (nonatomic, strong) NSMutableArray<NSArray *> *unplayed;  // @[búfer, frase] que aún no suenan
 @property (nonatomic, assign, readwrite) BOOL isSpeaking;
-@property (nonatomic, strong) NSMutableArray<AVAudioPCMBuffer *> *buffers; // lo generado, por si hay que repetir
 @property (nonatomic, strong, nullable) AVAudioFormat *sourceFormat;
 @property (nonatomic, assign) NSUInteger graphGen;
 @property (nonatomic, assign) NSInteger rebuilds;
@@ -45,10 +50,17 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
 - (instancetype)init {
     if ((self = [super init])) {
         _synth = [[AVSpeechSynthesizer alloc] init];
+        _pending = [NSMutableArray array];
+        _unplayed = [NSMutableArray array];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(engineConfigChanged:)
                                                      name:AVAudioEngineConfigurationChangeNotification object:nil];
     }
     return self;
+}
+
+- (void)log:(NSString *)line {
+    NSLog(@"[LensSpeechPlayer] %@", line);
+    if (self.logHandler) self.logHandler(line);
 }
 
 #pragma mark - Ajustes
@@ -83,23 +95,41 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
 #pragma mark - Hablar
 
 - (void)speak:(AVSpeechUtterance *)utterance leadIn:(NSTimeInterval)leadIn completion:(void (^)(BOOL))completion {
+    [self beginQueueWithLeadIn:leadIn completion:^(BOOL ok, NSArray<AVSpeechUtterance *> *unspoken) {
+        if (completion) completion(ok);
+    }];
+    [self enqueue:utterance];
+    [self finishQueue];
+}
+
+- (void)beginQueueWithLeadIn:(NSTimeInterval)leadIn
+                  completion:(void (^)(BOOL, NSArray<AVSpeechUtterance *> *))completion {
     NSAssert([NSThread isMainThread], @"LensSpeechPlayer se usa desde el hilo principal");
     [self teardown];
-    NSUInteger t = ++self.token;
+    self.token++;
     self.completion = completion;
     self.leadIn = leadIn;
-    self.gotAudio = NO;
-    self.generationEnded = NO;
+    self.queueOpen = YES;
+    self.queueClosed = NO;
+    self.anyAudio = NO;
+    self.current = nil;
     self.pendingBuffers = 0;
     self.rebuilds = 0;
-    self.buffers = [NSMutableArray array];
+    self.sourceFormat = nil;
     self.isSpeaking = YES;
-    [self armWatchdog:kFirstBufferTimeout token:t];
+}
 
-    __weak typeof(self) weakSelf = self;
-    [self.synth writeUtterance:utterance toBufferCallback:^(AVAudioBuffer *buffer) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handleBuffer:buffer token:t]; });
-    }];
+- (void)enqueue:(AVSpeechUtterance *)utterance {
+    NSAssert([NSThread isMainThread], @"LensSpeechPlayer se usa desde el hilo principal");
+    if (!self.queueOpen || self.queueClosed) return;
+    [self.pending addObject:utterance];
+    [self generateNext];
+}
+
+- (void)finishQueue {
+    if (!self.queueOpen) return;
+    self.queueClosed = YES;
+    [self checkDone];
 }
 
 - (void)stop {
@@ -108,43 +138,78 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
     [self teardown];
 }
 
-- (void)armWatchdog:(NSTimeInterval)interval token:(NSUInteger)t {
+/// Genera la siguiente frase de la cola. Se generan de a una (más rápido que lo que
+/// tarda en sonar), así que la siguiente queda lista mientras suena la anterior.
+- (void)generateNext {
+    if (!self.queueOpen || self.current) return;
+    if (self.pending.count == 0) { [self checkDone]; return; }
+    AVSpeechUtterance *u = self.pending.firstObject;
+    [self.pending removeObjectAtIndex:0];
+    self.current = u;
+    self.currentGotAudio = NO;
+    NSUInteger t = self.token, s = ++self.sentenceToken;
+    [self armWatchdog:kFirstBufferTimeout token:t sentence:s];
+    __weak typeof(self) weakSelf = self;
+    [self.synth writeUtterance:u toBufferCallback:^(AVAudioBuffer *buffer) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handleBuffer:buffer token:t sentence:s]; });
+    }];
+}
+
+- (void)armWatchdog:(NSTimeInterval)interval token:(NSUInteger)t sentence:(NSUInteger)s {
     [self.watchdog invalidate];
     __weak typeof(self) weakSelf = self;
     self.watchdog = [NSTimer scheduledTimerWithTimeInterval:interval repeats:NO block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || t != self.token) return;
-        if (!self.gotAudio) { [self finish:t played:NO]; return; }
-        self.generationEnded = YES;
-        [self checkDone:t];
+        if (!self || t != self.token || s != self.sentenceToken || !self.current) return;
+        if (!self.currentGotAudio) {
+            [self log:@"Una frase no generó audio a tiempo"];
+            [self fail:t];
+            return;
+        }
+        // Dejó de llegar audio sin el búfer vacío final: dar la frase por terminada.
+        if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        [self sentenceGenerated:t];
     }];
 }
 
-- (void)handleBuffer:(AVAudioBuffer *)buffer token:(NSUInteger)t {
-    if (t != self.token) return;
+- (void)handleBuffer:(AVAudioBuffer *)buffer token:(NSUInteger)t sentence:(NSUInteger)s {
+    if (t != self.token || s != self.sentenceToken || !self.current) return;
     AVAudioPCMBuffer *pcm = [buffer isKindOfClass:[AVAudioPCMBuffer class]] ? (AVAudioPCMBuffer *)buffer : nil;
     if (!pcm || pcm.frameLength == 0) {
         // Un búfer vacío marca el final de la frase.
-        if (!self.gotAudio) { [self finish:t played:NO]; return; }
-        self.generationEnded = YES;
-        [self checkDone:t];
+        if (!self.currentGotAudio) {
+            [self log:@"Una frase terminó sin audio"];
+            [self fail:t];
+            return;
+        }
+        [self sentenceGenerated:t];
         return;
     }
-    if (!self.gotAudio) {
-        self.gotAudio = YES;
+    if (!self.engine) {
         self.sourceFormat = pcm.format;
-        if (![self buildGraphForFormat:pcm.format]) { [self finish:t played:NO]; return; }
+        if (![self buildGraphForFormat:pcm.format]) { [self fail:t]; return; }
         if (self.leadIn > 0) [self scheduleSilence:self.leadIn token:t];
     }
     AVAudioPCMBuffer *ready = [self convert:pcm];
-    if (!ready) { [self finish:t played:NO]; return; }
-    [self.buffers addObject:ready];
-    [self schedule:ready token:t];
-    [self armWatchdog:kEndOfSpeechGap token:t];
+    if (!ready) { [self fail:t]; return; }
+    self.currentGotAudio = YES;
+    self.anyAudio = YES;
+    [self schedule:ready owner:self.current token:t];
+    [self armWatchdog:kEndOfSpeechGap token:t sentence:s];
 }
 
-- (void)schedule:(AVAudioPCMBuffer *)buffer token:(NSUInteger)t {
+- (void)sentenceGenerated:(NSUInteger)t {
+    if (t != self.token) return;
+    [self.watchdog invalidate];
+    self.watchdog = nil;
+    self.current = nil;
+    [self generateNext];
+}
+
+- (void)schedule:(AVAudioPCMBuffer *)buffer owner:(nullable AVSpeechUtterance *)owner token:(NSUInteger)t {
     self.pendingBuffers++;
+    NSArray *entry = owner ? @[buffer, owner] : nil;
+    if (entry) [self.unplayed addObject:entry];
     NSUInteger gen = self.graphGen;
     __weak typeof(self) weakSelf = self;
     [self.player scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
@@ -153,7 +218,8 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || t != self.token || gen != self.graphGen) return;
             self.pendingBuffers--;
-            [self checkDone:t];
+            if (entry) [self.unplayed removeObjectIdenticalTo:entry];
+            [self checkDone];
         });
     }];
 }
@@ -166,21 +232,36 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
     for (AVAudioChannelCount c = 0; c < self.graphFormat.channelCount; c++) {
         memset(silence.floatChannelData[c], 0, frames * sizeof(float));
     }
-    [self schedule:silence token:t];
+    [self schedule:silence owner:nil token:t];
 }
 
-- (void)checkDone:(NSUInteger)t {
-    if (t != self.token) return;
-    if (self.generationEnded && self.pendingBuffers <= 0) [self finish:t played:YES];
+- (void)checkDone {
+    if (!self.queueOpen) return;
+    if (self.queueClosed && !self.current && self.pending.count == 0 && self.pendingBuffers <= 0) {
+        [self finish:self.token ok:YES unspoken:@[]];
+    }
 }
 
-- (void)finish:(NSUInteger)t played:(BOOL)played {
+/// La voz optimizada dejó de funcionar: entregar las frases que no alcanzaron a sonar.
+- (void)fail:(NSUInteger)t {
     if (t != self.token) return;
-    void (^done)(BOOL) = self.completion;
+    NSMutableArray<AVSpeechUtterance *> *unspoken = [NSMutableArray array];
+    for (NSArray *entry in self.unplayed) {
+        AVSpeechUtterance *u = entry[1];
+        if ([unspoken indexOfObjectIdenticalTo:u] == NSNotFound) [unspoken addObject:u];
+    }
+    if (self.current && [unspoken indexOfObjectIdenticalTo:self.current] == NSNotFound) [unspoken addObject:self.current];
+    [unspoken addObjectsFromArray:self.pending];
+    [self finish:t ok:NO unspoken:unspoken];
+}
+
+- (void)finish:(NSUInteger)t ok:(BOOL)ok unspoken:(NSArray<AVSpeechUtterance *> *)unspoken {
+    if (t != self.token) return;
+    void (^done)(BOOL, NSArray<AVSpeechUtterance *> *) = self.completion;
     self.completion = nil;
     self.token++;
     [self teardown];
-    if (done) done(played);
+    if (done) done(ok, unspoken);
 }
 
 - (void)teardown {
@@ -194,6 +275,12 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
     self.converter = nil;
     self.graphGen++;
     self.isSpeaking = NO;
+    self.queueOpen = NO;
+    self.queueClosed = NO;
+    self.current = nil;
+    [self.pending removeAllObjects];
+    [self.unplayed removeAllObjects];
+    self.pendingBuffers = 0;
 }
 
 - (void)engineConfigChanged:(NSNotification *)note {
@@ -201,17 +288,24 @@ static const NSTimeInterval kEndOfSpeechGap     = 2.5;  // sin más audio = term
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.isSpeaking || !self.engine || !self.sourceFormat) return;
         // Cambió la ruta de audio (el Bluetooth pasó de perfil): el motor se detuvo y lo
-        // programado se perdió. Se rearma y se repite la frase desde el principio.
+        // programado se perdió. Se rearma y se repite lo que aún no había sonado.
         NSUInteger t = self.token;
-        if (self.rebuilds >= 2) { [self finish:t played:NO]; return; }
+        if (self.rebuilds >= 2) { [self log:@"La ruta de audio cambió demasiadas veces"]; [self fail:t]; return; }
         self.rebuilds++;
+        [self log:@"Cambió la ruta de audio mientras hablaba: se rearma la voz"];
         if (self.engine.isRunning) [self.engine stop];
         self.graphGen++;
         self.pendingBuffers = 0;
-        if (![self buildGraphForFormat:self.sourceFormat]) { [self finish:t played:NO]; return; }
+        NSArray<NSArray *> *again = [self.unplayed copy];
+        [self.unplayed removeAllObjects];
+        if (![self buildGraphForFormat:self.sourceFormat]) {
+            [self.unplayed addObjectsFromArray:again];
+            [self fail:t];
+            return;
+        }
         [self scheduleSilence:0.3 token:t];
-        for (AVAudioPCMBuffer *b in self.buffers) [self schedule:b token:t];
-        if (self.generationEnded) [self checkDone:t];
+        for (NSArray *entry in again) [self schedule:entry[0] owner:entry[1] token:t];
+        [self checkDone];
     });
 }
 
