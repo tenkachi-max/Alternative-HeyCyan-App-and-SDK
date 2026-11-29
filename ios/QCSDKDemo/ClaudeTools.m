@@ -1,0 +1,364 @@
+//
+//  ClaudeTools.m
+//
+
+#import "ClaudeTools.h"
+#import <UIKit/UIKit.h>
+#import <EventKit/EventKit.h>
+#import <CoreLocation/CoreLocation.h>
+#import <MapKit/MapKit.h>
+
+typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
+
+@interface ClaudeTools () <CLLocationManagerDelegate>
+@property (nonatomic, strong) EKEventStore *store;
+@property (nonatomic, strong) CLLocationManager *locationManager;
+@property (nonatomic, strong) NSMutableArray<LocationCompletion> *locationWaiters;
+@end
+
+@implementation ClaudeTools
+
++ (instancetype)shared {
+    static ClaudeTools *tools;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ tools = [[ClaudeTools alloc] init]; });
+    return tools;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _store = [[EKEventStore alloc] init];
+        _locationWaiters = [NSMutableArray array];
+    }
+    return self;
+}
+
+#pragma mark - Definiciones para la API
+
+- (NSArray<NSDictionary *> *)toolDefinitions {
+    return @[
+        @{ @"name": @"crear_recordatorio",
+           @"description": @"Crea un recordatorio en la app Recordatorios del iPhone. Úsala cuando la persona diga anota, apunta, guarda, recuérdame o algo parecido. Si lo anotado describe algo de la foto, incluye en las notas lo importante que se ve (textos, códigos, cantidades, modelos).",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{
+                   @"titulo": @{ @"type": @"string", @"description": @"Texto corto y claro del recordatorio." },
+                   @"notas": @{ @"type": @"string", @"description": @"Detalle opcional." },
+                   @"fecha_hora": @{ @"type": @"string", @"description": @"Opcional. Cuándo avisar, en hora local, formato yyyy-MM-ddTHH:mm:ss (o yyyy-MM-dd si no hay hora)." } },
+               @"required": @[ @"titulo" ] } },
+
+        @{ @"name": @"crear_evento_calendario",
+           @"description": @"Agrega un evento al Calendario del iPhone. Úsala solo si la persona lo pide o acepta cuando le preguntas si quiere agregarlo al calendario.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{
+                   @"titulo": @{ @"type": @"string" },
+                   @"inicio": @{ @"type": @"string", @"description": @"Inicio en hora local, formato yyyy-MM-ddTHH:mm:ss (o yyyy-MM-dd si es de todo el día)." },
+                   @"duracion_minutos": @{ @"type": @"integer", @"description": @"Duración; por defecto 60." },
+                   @"todo_el_dia": @{ @"type": @"boolean" },
+                   @"ubicacion": @{ @"type": @"string" },
+                   @"notas": @{ @"type": @"string" } },
+               @"required": @[ @"titulo", @"inicio" ] } },
+
+        @{ @"name": @"buscar_lugares_cercanos",
+           @"description": @"Busca lugares cerca de la ubicación actual de la persona usando Apple Maps (farmacias, bancos, supermercados, sucursales, restaurantes, direcciones). Devuelve nombre, dirección y distancia, ordenados del más cercano al más lejano.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{
+                   @"consulta": @{ @"type": @"string", @"description": @"Qué buscar, por ejemplo 'farmacia', 'Chilexpress', 'cajero BancoEstado'." } },
+               @"required": @[ @"consulta" ] } },
+
+        @{ @"name": @"abrir_ruta",
+           @"description": @"Abre Apple Maps con la ruta hacia un destino. Úsala solo cuando la persona pida ir a un lugar, que la lleves o indicaciones para llegar.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{
+                   @"destino": @{ @"type": @"string", @"description": @"Dirección o nombre del lugar." },
+                   @"modo": @{ @"type": @"string", @"enum": @[ @"caminando", @"auto", @"transporte" ] } },
+               @"required": @[ @"destino" ] } },
+    ];
+}
+
+- (NSString *)statusForTool:(NSString *)name {
+    if ([name isEqualToString:@"crear_recordatorio"]) return @"Creando recordatorio…";
+    if ([name isEqualToString:@"crear_evento_calendario"]) return @"Agregando al calendario…";
+    if ([name isEqualToString:@"buscar_lugares_cercanos"]) return @"Buscando lugares cercanos…";
+    if ([name isEqualToString:@"abrir_ruta"]) return @"Abriendo Mapas…";
+    return @"Trabajando…";
+}
+
+- (void)runTool:(NSString *)name input:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))completion {
+    void (^done)(NSString *, BOOL) = ^(NSString *result, BOOL isError) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(result ?: @"", isError); });
+    };
+    if (![input isKindOfClass:[NSDictionary class]]) input = @{};
+
+    if ([name isEqualToString:@"crear_recordatorio"]) {
+        [self createReminder:input completion:done];
+    } else if ([name isEqualToString:@"crear_evento_calendario"]) {
+        [self createEvent:input completion:done];
+    } else if ([name isEqualToString:@"buscar_lugares_cercanos"]) {
+        [self searchPlaces:input completion:done];
+    } else if ([name isEqualToString:@"abrir_ruta"]) {
+        [self openRoute:input completion:done];
+    } else {
+        done([NSString stringWithFormat:@"Herramienta desconocida: %@", name], YES);
+    }
+}
+
+#pragma mark - Utilidades
+
+- (NSString *)stringFrom:(NSDictionary *)input key:(NSString *)key {
+    id v = input[key];
+    return [v isKindOfClass:[NSString class]] ? [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+}
+
+/// Devuelve la fecha y si incluye hora.
+- (NSDate *)parseDate:(NSString *)text hasTime:(BOOL *)hasTime {
+    if (text.length == 0) return nil;
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    f.timeZone = [NSTimeZone localTimeZone];
+    NSArray *withTime = @[ @"yyyy-MM-dd'T'HH:mm:ss", @"yyyy-MM-dd'T'HH:mm", @"yyyy-MM-dd HH:mm:ss", @"yyyy-MM-dd HH:mm" ];
+    for (NSString *fmt in withTime) {
+        f.dateFormat = fmt;
+        NSDate *d = [f dateFromString:text];
+        if (d) { if (hasTime) *hasTime = YES; return d; }
+    }
+    f.dateFormat = @"yyyy-MM-dd";
+    NSDate *d = [f dateFromString:[text substringToIndex:MIN((NSUInteger)10, text.length)]];
+    if (d) { if (hasTime) *hasTime = NO; return d; }
+    return nil;
+}
+
+- (NSString *)spokenDate:(NSDate *)date withTime:(BOOL)withTime {
+    NSDateFormatter *f = [[NSDateFormatter alloc] init];
+    f.locale = [NSLocale localeWithLocaleIdentifier:@"es_CL"];
+    f.dateFormat = withTime ? @"EEEE d 'de' MMMM 'a las' HH:mm" : @"EEEE d 'de' MMMM";
+    return [f stringFromDate:date];
+}
+
+- (void)requestAccess:(EKEntityType)type completion:(void (^)(BOOL granted))completion {
+    void (^finish)(BOOL, NSError *) = ^(BOOL granted, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(granted); });
+    };
+    if (@available(iOS 17.0, *)) {
+        if (type == EKEntityTypeReminder) {
+            [self.store requestFullAccessToRemindersWithCompletion:finish];
+        } else {
+            [self.store requestFullAccessToEventsWithCompletion:finish];
+        }
+    } else {
+        [self.store requestAccessToEntityType:type completion:finish];
+    }
+}
+
+#pragma mark - Recordatorios
+
+- (void)createReminder:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
+    NSString *title = [self stringFrom:input key:@"titulo"];
+    if (title.length == 0) { done(@"Falta el título del recordatorio.", YES); return; }
+    NSString *notes = [self stringFrom:input key:@"notas"];
+    NSString *when = [self stringFrom:input key:@"fecha_hora"];
+
+    [self requestAccess:EKEntityTypeReminder completion:^(BOOL granted) {
+        if (!granted) {
+            done(@"No hay permiso para usar Recordatorios. La persona debe activarlo en Ajustes > Lentes > Recordatorios.", YES);
+            return;
+        }
+        EKReminder *reminder = [EKReminder reminderWithEventStore:self.store];
+        reminder.title = title;
+        if (notes.length) reminder.notes = notes;
+        reminder.calendar = self.store.defaultCalendarForNewReminders;
+        if (!reminder.calendar) { done(@"No hay una lista de recordatorios disponible.", YES); return; }
+
+        BOOL hasTime = NO;
+        NSDate *date = [self parseDate:when hasTime:&hasTime];
+        if (date) {
+            NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
+            if (hasTime) units |= NSCalendarUnitHour | NSCalendarUnitMinute;
+            reminder.dueDateComponents = [[NSCalendar currentCalendar] components:units fromDate:date];
+            if (hasTime) [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
+        }
+
+        NSError *error = nil;
+        if (![self.store saveReminder:reminder commit:YES error:&error]) {
+            done([NSString stringWithFormat:@"No se pudo guardar el recordatorio: %@", error.localizedDescription], YES);
+            return;
+        }
+        NSString *result = date
+            ? [NSString stringWithFormat:@"Recordatorio creado: \"%@\" para el %@.", title, [self spokenDate:date withTime:hasTime]]
+            : [NSString stringWithFormat:@"Recordatorio creado: \"%@\" (sin fecha).", title];
+        done(result, NO);
+    }];
+}
+
+#pragma mark - Calendario
+
+- (void)createEvent:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
+    NSString *title = [self stringFrom:input key:@"titulo"];
+    NSString *startText = [self stringFrom:input key:@"inicio"];
+    BOOL hasTime = NO;
+    NSDate *start = [self parseDate:startText hasTime:&hasTime];
+    if (title.length == 0 || !start) { done(@"Faltan el título o una fecha de inicio válida.", YES); return; }
+
+    NSInteger minutes = 60;
+    if ([input[@"duracion_minutos"] respondsToSelector:@selector(integerValue)]) {
+        NSInteger m = [input[@"duracion_minutos"] integerValue];
+        if (m > 0) minutes = m;
+    }
+    BOOL allDay = !hasTime;
+    if ([input[@"todo_el_dia"] respondsToSelector:@selector(boolValue)] && [input[@"todo_el_dia"] boolValue]) allDay = YES;
+    NSString *location = [self stringFrom:input key:@"ubicacion"];
+    NSString *notes = [self stringFrom:input key:@"notas"];
+
+    [self requestAccess:EKEntityTypeEvent completion:^(BOOL granted) {
+        if (!granted) {
+            done(@"No hay permiso para usar el Calendario. La persona debe activarlo en Ajustes > Lentes > Calendarios.", YES);
+            return;
+        }
+        EKEvent *event = [EKEvent eventWithEventStore:self.store];
+        event.title = title;
+        event.calendar = self.store.defaultCalendarForNewEvents;
+        if (!event.calendar) { done(@"No hay un calendario disponible.", YES); return; }
+        event.allDay = allDay;
+        event.startDate = start;
+        event.endDate = allDay ? start : [start dateByAddingTimeInterval:minutes * 60];
+        if (location.length) event.location = location;
+        if (notes.length) event.notes = notes;
+        if (!allDay) [event addAlarm:[EKAlarm alarmWithRelativeOffset:-15 * 60]];
+
+        NSError *error = nil;
+        if (![self.store saveEvent:event span:EKSpanThisEvent commit:YES error:&error]) {
+            done([NSString stringWithFormat:@"No se pudo guardar el evento: %@", error.localizedDescription], YES);
+            return;
+        }
+        done([NSString stringWithFormat:@"Evento \"%@\" agregado al calendario para el %@.", title, [self spokenDate:start withTime:!allDay]], NO);
+    }];
+}
+
+#pragma mark - Ubicación
+
+- (void)currentLocation:(LocationCompletion)completion {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.locationWaiters addObject:[completion copy]];
+        if (self.locationWaiters.count > 1) return; // ya hay una consulta en curso
+
+        if (!self.locationManager) {
+            self.locationManager = [[CLLocationManager alloc] init];
+            self.locationManager.delegate = self;
+            self.locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters;
+        }
+        CLAuthorizationStatus status = self.locationManager.authorizationStatus;
+        if (status == kCLAuthorizationStatusNotDetermined) {
+            [self.locationManager requestWhenInUseAuthorization];
+        } else if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
+            [self finishLocation:nil error:@"No hay permiso de ubicación. La persona debe activarlo en Ajustes > Lentes > Ubicación."];
+            return;
+        } else {
+            [self.locationManager requestLocation];
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.locationWaiters.count) {
+                CLLocation *last = self.locationManager.location;
+                [self finishLocation:last error:last ? nil : @"No se pudo obtener la ubicación a tiempo."];
+            }
+        });
+    });
+}
+
+- (void)finishLocation:(CLLocation *)location error:(NSString *)error {
+    NSArray<LocationCompletion> *waiters = [self.locationWaiters copy];
+    [self.locationWaiters removeAllObjects];
+    for (LocationCompletion c in waiters) c(location, error);
+}
+
+- (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager {
+    if (self.locationWaiters.count == 0) return;
+    CLAuthorizationStatus status = manager.authorizationStatus;
+    if (status == kCLAuthorizationStatusAuthorizedWhenInUse || status == kCLAuthorizationStatusAuthorizedAlways) {
+        [manager requestLocation];
+    } else if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
+        [self finishLocation:nil error:@"La persona no dio permiso de ubicación."];
+    }
+}
+
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
+    if (self.locationWaiters.count == 0) return;
+    [self finishLocation:locations.lastObject error:nil];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error {
+    if (self.locationWaiters.count == 0) return;
+    CLLocation *last = manager.location;
+    [self finishLocation:last error:last ? nil : [NSString stringWithFormat:@"Error de ubicación: %@", error.localizedDescription]];
+}
+
+#pragma mark - Lugares cercanos
+
+- (NSString *)spokenDistance:(CLLocationDistance)meters {
+    if (meters < 1000) return [NSString stringWithFormat:@"%ld metros", (long)(round(meters / 10.0) * 10)];
+    return [NSString stringWithFormat:@"%.1f kilómetros", meters / 1000.0];
+}
+
+- (void)searchPlaces:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
+    NSString *query = [self stringFrom:input key:@"consulta"];
+    if (query.length == 0) { done(@"Falta qué buscar.", YES); return; }
+
+    [self currentLocation:^(CLLocation *here, NSString *error) {
+        if (!here) { done(error ?: @"No se pudo obtener la ubicación.", YES); return; }
+
+        MKLocalSearchRequest *request = [[MKLocalSearchRequest alloc] init];
+        request.naturalLanguageQuery = query;
+        request.region = MKCoordinateRegionMakeWithDistance(here.coordinate, 5000, 5000);
+
+        MKLocalSearch *search = [[MKLocalSearch alloc] initWithRequest:request];
+        [search startWithCompletionHandler:^(MKLocalSearchResponse *response, NSError *searchError) {
+            if (searchError || response.mapItems.count == 0) {
+                done([NSString stringWithFormat:@"No encontré resultados cercanos para \"%@\".", query], NO);
+                return;
+            }
+            NSArray<MKMapItem *> *items = [response.mapItems sortedArrayUsingComparator:^NSComparisonResult(MKMapItem *a, MKMapItem *b) {
+                CLLocationDistance da = [a.placemark.location distanceFromLocation:here];
+                CLLocationDistance db = [b.placemark.location distanceFromLocation:here];
+                return da < db ? NSOrderedAscending : (da > db ? NSOrderedDescending : NSOrderedSame);
+            }];
+            NSMutableString *result = [NSMutableString stringWithFormat:@"Resultados cerca de la ubicación actual para \"%@\":\n", query];
+            NSUInteger count = MIN((NSUInteger)5, items.count);
+            for (NSUInteger i = 0; i < count; i++) {
+                MKMapItem *item = items[i];
+                CLLocationDistance d = [item.placemark.location distanceFromLocation:here];
+                NSString *address = item.placemark.title ?: @"(sin dirección)";
+                [result appendFormat:@"%lu. %@ — %@ — a %@\n", (unsigned long)(i + 1), item.name ?: @"(sin nombre)", address, [self spokenDistance:d]];
+            }
+            done(result, NO);
+        }];
+    }];
+}
+
+#pragma mark - Rutas
+
+- (void)openRoute:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
+    NSString *destination = [self stringFrom:input key:@"destino"];
+    if (destination.length == 0) { done(@"Falta el destino.", YES); return; }
+    NSString *mode = [self stringFrom:input key:@"modo"];
+    NSString *flag = @"w";
+    if ([mode isEqualToString:@"auto"]) flag = @"d";
+    else if ([mode isEqualToString:@"transporte"]) flag = @"r";
+
+    NSString *encoded = [destination stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://maps.apple.com/?daddr=%@&dirflg=%@", encoded, flag]];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+            done(@"No se pudo abrir Mapas porque la app está en segundo plano. La persona debe abrir la app y volver a pedirlo.", YES);
+            return;
+        }
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {
+            done(success ? [NSString stringWithFormat:@"Se abrió Apple Maps con la ruta hacia %@.", destination]
+                         : @"No se pudo abrir Apple Maps.", !success);
+        }];
+    });
+}
+
+@end
