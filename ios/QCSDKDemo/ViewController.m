@@ -139,6 +139,14 @@ typedef NS_ENUM(NSInteger, QGDeviceActionType) {
     self.videoCount = video;
     self.audioCount = audio;
     [self.tableView reloadData];
+
+    // Diagnóstico: muestra qué evento mandan los lentes (para detectar el gesto de voz).
+    NSString *evento = [NSString stringWithFormat:@"Evento lentes: tipo %ld (fotos %ld, videos %ld, audios %ld)",
+                        (long)type, (long)photo, (long)video, (long)audio];
+    NSLog(@"%@", evento);
+    if (![ClaudeBridge shared].busy) {
+        self.navigationItem.prompt = evento;
+    }
 }
 
 - (void)didReceiveAIChatImageData:(NSData *)imageData {

@@ -38,6 +38,14 @@
 			</array>
 		</dict>
 	</dict>
+	<key>NSRemindersUsageDescription</key>
+	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Se usa para entender las preguntas que le haces a Claude con los lentes.</string>
 	<key>UIBackgroundModes</key>
