@@ -16,9 +16,10 @@ jobs:
   build-ipa:
     name: Compilar QCSDKDemo sin firmar y empaquetar .ipa
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
@@ -26,12 +27,23 @@ jobs:
       - name: Mostrar versión de Xcode
         run: xcodebuild -version
 
+      - name: Recuperar llama.xcframework del caché
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/LocalModels/Frameworks
+          key: llama-xcframework-${{ hashFiles('ios/scripts/build_llama_xcframework.sh') }}
+
+      - name: Compilar llama.xcframework (solo la primera vez)
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        run: ios/scripts/build_llama_xcframework.sh
+
       - name: Compilar la app para iPhone (sin firma)
         run: >-
           xcodebuild
           -project ios/QCSDKDemo.xcodeproj
           -scheme QCSDKDemo
-          -configuration Release
+          -configuration Debug
           -sdk iphoneos
           -destination 'generic/platform=iOS'
           -derivedDataPath "$RUNNER_TEMP/dd"
@@ -43,7 +55,7 @@ jobs:
 
       - name: Empaquetar como .ipa
         run: |
-          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/QCSDKDemo.app"
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphoneos/QCSDKDemo.app"
           ls -la "$APP"
           mkdir -p "$RUNNER_TEMP/out/Payload"
           cp -R "$APP" "$RUNNER_TEMP/out/Payload/"
