@@ -1,0 +1,164 @@
+# CLAUDE.md: Lentes IA (fork personal para iOS)
+
+Este fork se usa para **una sola cosa**: la app de iPhone **"Lentes IA"**. La app conecta unos
+lentes inteligentes **Blackview BV200** (los que usan la app HeyCyan) con **Claude** en lugar de
+la IA de HeyCyan. Está escrita en español de Chile.
+
+> `AGENTS.md` viene del proyecto original (Android, conda, servidores de otra persona) y **no aplica
+> aquí**. No toques `android/`, `heycyan-core/`, `CyanBridgeKMPHost*` ni `LocalModels` salvo que el
+> usuario lo pida.
+
+## Usuario y entorno
+
+- Habla español de Chile. Respóndele siempre en español, de forma clara y sin jerga innecesaria.
+- Usa un iPhone 14 Pro Max (iOS 27) y un PC con Windows. **No tiene Mac.**
+- Instala la app con **Sideloadly** y una **cuenta gratuita de Apple**. Eso implica que:
+  - la firma dura **7 días** (la app avisa con `ExpiryReminder.swift`);
+  - no hay entitlements de pago: nada de `NEHotspotConfiguration` (se usa una guía manual de
+    Wi-Fi), ni push remoto, ni App Groups. App Intents y Siri Shortcuts sí funcionan.
+- No se puede probar en el iPhone desde aquí. Cada versión la prueba el usuario y responde con
+  capturas o con el **Registro de eventos** (Ajustes → Lentes → Eventos de los lentes).
+- Proyecto personal: usa solo la cuenta de GitHub **tenkachi-max** (repo
+  `tenkachi-max/Alternative-HeyCyan-App-and-SDK`). No lo relaciones con otras cuentas.
+
+## Reglas importantes
+
+- **El repo es público.** Nunca escribas claves, tokens ni datos personales en el código, en
+  commits ni en issues. La clave de la API de Anthropic la escribe el usuario en la app y queda
+  solo en el **llavero del iPhone** (`ClaudeBridge`, servicio `lentes.claude.bridge`). Con
+  cualquier otra clave nueva (ElevenLabs, OpenAI…) haz lo mismo.
+- No cambies el bundle id ni el nombre del esquema `QCSDKDemo`. Si cambian, se pierden el llavero
+  y el historial al reinstalar.
+- El deployment target del objetivo QCSDKDemo es **iOS 15.0**. Todo lo que sea más nuevo va con
+  `if #available` / `@available`. Errores típicos que ya ocurrieron:
+  - `NavigationStack`, `ShareLink`, `NavigationLink(value:)` y `.navigationDestination` son
+    iOS 16 → usa `NavigationView` y `NavigationLink(destination:)`.
+  - `AVSpeechSynthesisVoiceQuality.premium` es iOS 16 → compara `quality.rawValue` (3 = premium,
+    2 = mejorada).
+  - `@AppStorage` dentro de una clase `ObservableObject` no publica cambios → usa `@Published`
+    más `UserDefaults`.
+  - Las hojas (`sheet`, `fullScreenCover`) no siempre heredan `environmentObject` → pásalos
+    explícitamente.
+- **Objective-C:** todo método declarado debe estar implementado. Si se borra la implementación
+  compila, pero la app **se cierra al abrirla** ("unrecognized selector"; ya pasó una vez con
+  `claimDelegates`/`notify`). Por eso el build usa `-Werror=incomplete-implementation`. No lo
+  quites.
+- Al cambiar el comportamiento, escribe en el Registro de eventos lo que sirva para diagnosticar
+  (`[[GlassesHub shared] logEvent:]` o `[self log:]` en ClaudeBridge). Es la única forma de ver
+  qué pasó en el teléfono.
+
+## Cómo se compila y se entrega
+
+1. El código va en `ios/QCSDKDemo/scan/`. Esa carpeta está **sincronizada con Xcode**: cualquier
+   `.m` o `.swift` que pongas ahí se compila solo. Si un archivo queda fuera de esa carpeta, **no
+   se compila**. Los `.h` que use Swift se agregan a `scan/Lentes-Bridging-Header.h`. Desde
+   Objective-C se llama a Swift con `#import "QCSDKDemo-Swift.h"` (las clases deben ser
+   `@objc`).
+2. `git push` a `main` dispara `.github/workflows/build-ipa.yml` (macOS, Xcode 16.4). Ese flujo
+   arma un `.ipa` sin firmar en el artefacto **QCSDKDemo-ipa**.
+3. `bash ios/scripts/wait_build.sh` espera esa compilación y, si falla, muestra los errores.
+4. Al terminar, dale al usuario el enlace de la compilación: Artifacts → QCSDKDemo-ipa → lo
+   descomprime y lo instala con Sideloadly encima de la versión anterior.
+
+Los mensajes de commit van en español y describen qué cambia para el usuario.
+
+## Arquitectura
+
+La raíz es `SceneDelegate.m` → `[LentesUI makeRootViewController]`. La interfaz es SwiftUI con
+estética oscura, inspirada en la app Meta AI pero **sin su marca ni sus logos**. Los servicios
+están en Objective-C.
+
+| Archivo | Qué hace |
+|---|---|
+| `GlassesHub.h/.m` | Conexión con los lentes (QCSDK): estado, batería, fotos/videos, Wi-Fi, botones, registro de eventos. Es el delegado de `QCCentralManager` y `QCSDKManager`. |
+| `ClaudeBridge.h/.m` | El asistente: escucha (SFSpeechRecognizer es-CL), llama a la API de Claude con herramientas, habla la respuesta y guarda el historial en `Documents/claude_historial.json` y `Documents/capturas/`. |
+| `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. |
+| `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Si falla, ClaudeBridge vuelve a la voz normal. |
+| `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
+| `LentesUI.swift` | Raíz y barra de pestañas flotante (Dispositivos / Galería / IA / Ajustes), componentes compartidos. |
+| `DevicesView.swift` | Inicio: estado de los lentes y acciones rápidas. |
+| `ChatView.swift` | Chat con la IA: texto, voz y fotos adjuntas. |
+| `GalleryStore.swift` / `GalleryView.swift` | Galería local (`Documents/Galeria`) con fotos y videos importados. |
+| `WiFiImporter.swift` | Importación por Wi-Fi y flujo **Foto HD** (toma una foto de 8 MP, la baja y se la pregunta a Claude). |
+| `LiveTranslator.swift` | Traducción en vivo: escucha, traduce con `claude-haiku-5-5` y habla por los lentes. |
+| `SettingsView.swift` | Ajustes: clave, modelo, voz, sonido, lentes, galería, instalación. |
+| `ExpiryReminder.swift` | Lee `embedded.mobileprovision` y avisa antes de que venza la firma de 7 días. |
+| `AppUI`, `HomeViewController`, `AssistantViewController`, `SettingsViewController` | Interfaz antigua en Objective-C: ya no se usa, pero se sigue compilando. `ViewController.m` es la pantalla "Herramientas avanzadas" del SDK. |
+
+### Lo que se sabe del SDK (QCSDK.framework)
+
+- Los reportes llegan como `QCDataUpdateReportNotification`, con un diccionario que trae `type`:
+  1 = contadores de fotos/videos; 2 = foto de IA lista (`index` 1 si la pidió la app, 2 si fue
+  el gesto; si es el gesto hay que pedirla con `getThumbnail:index`); **3 = botón de IA/voz** (el
+  SDK lo ignora y lo maneja la app); 5 = batería; 0x71/0x72 = trozos de imagen.
+- La foto por Bluetooth llega como **JPEG de 512×384**. Hay que validar que empiece con FFD8 y
+  termine con FFD9: si se piden dos transferencias a la vez, llega con franjas.
+- Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
+  `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
+  `192.168.31.1`. Al terminar se apaga con `TransferStop`.
+- La nitidez de la miniatura no se puede cambiar desde el SDK de iOS.
+
+### Audio (importante)
+
+- Bluetooth tiene dos perfiles: **A2DP** (música, buena calidad, sin micrófono) y **HFP**
+  (llamada, con micrófono, calidad de teléfono). El micrófono de los lentes obliga a usar HFP.
+  - Por defecto la app escucha en HFP y responde en A2DP (`Playback` + `SpokenAudio`).
+  - Con el ajuste "Micrófono del iPhone" (`+[ClaudeBridge useiPhoneMic]`) todo queda en A2DP
+    (`PlayAndRecord` + `AllowBluetoothA2DP`).
+- Cambiar de perfil tarda entre 0,3 y 1 segundo. Por eso hay pausas iniciales (`leadIn`) y se
+  reintenta si cambia la ruta.
+- iOS puede negarse a abrir el micrófono con la app en segundo plano o el iPhone bloqueado. Ese
+  error se anota en el registro como "con la app en segundo plano".
+- Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
+  `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
+  voz viejos. Si un estado puede quedar abierto, agrega un temporizador de seguridad: "se quedó
+  trabado y no respondía" fue la queja principal.
+
+### API de Anthropic
+
+- `POST /v1/messages`, `anthropic-version: 2023-06-01`. Modelo por defecto `claude-sonnet-5-5`;
+  también `claude-haiku-5-5`, `claude-opus-5-5` y `claude-fable-5-2`.
+- Herramienta de servidor `web_search_20250305` más las herramientas propias de `ClaudeTools`.
+  El bucle maneja `tool_use` y `pause_turn` (máximo 8 vueltas) y reintenta errores 429, 5xx, 529
+  y fallas de red.
+- El system prompt es fijo y va con `cache_control`. La fecha y hora van al inicio de cada
+  mensaje del usuario para no romper la caché.
+- Las respuestas se leen en voz alta: texto plano, sin markdown ni URLs (`cleanForSpeech`).
+- Antes de usar una API o un modelo que no esté aquí, revisa la documentación actual
+  (https://docs.claude.com).
+
+## Funciones pendientes (en este orden)
+
+1. **Hablar mientras Claude escribe (streaming).** Usar `"stream": true` y leer los eventos SSE
+   (`content_block_start/delta/stop`, `message_delta`).
+   - Cortar el texto en frases y encolarlas para hablarlas apenas estén listas.
+     `LensSpeechPlayer` hoy dice una frase a la vez: hay que darle una cola que no reinicie el
+     motor entre frases.
+   - Ojo con `tool_use`: acumular `input_json_delta`. Los bloques `server_tool_use` y
+     `web_search_tool_result` deben volver **tal cual** en el siguiente turno. También pueden
+     venir `citations_delta`, que no se leen en voz alta.
+   - Mantener los reintentos y los tokens de cancelación. Si el streaming falla, volver al modo
+     sin streaming.
+2. **Voz en la nube** (ElevenLabs u OpenAI TTS), con su propia clave en el llavero.
+   - Ajuste para elegir proveedor y voz. Pedir PCM o un formato que se pueda reproducir al vuelo
+     y pasarlo por la misma cadena de efectos.
+   - Si no hay internet o hay un error, volver a la voz local.
+   - Revisar los endpoints y precios actuales antes de implementar.
+3. **Memoria personal.** "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
+   - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
+     `Documents/memoria.json`.
+   - Pantalla en Ajustes para ver y borrar.
+   - Si se inyectan memorias en el prompt, ponerlas en un bloque de `system` **después** del
+     bloque en caché.
+4. **"¿Dónde dejé mis lentes?"**
+   - Al desconectarse (`didState` ≠ conectado), guardar la ubicación y la hora. Mostrarlas en
+     Dispositivos con un mapa y un botón de ruta.
+   - Limitación: con permiso "Al usar la app", iOS puede no entregar la ubicación en segundo
+     plano. Dejarlo anotado en el registro y explicarlo en la interfaz.
+5. **Atajo de Siri.** App Intents (iOS 16+, con `@available`) y un `AppShortcutsProvider`.
+   - Frases que incluyan el nombre de la app, por ejemplo "Pregúntale a Lentes IA" (que abre la
+     app y empieza a escuchar) y "Pregúntale a Lentes IA \<texto\>" (que responde con diálogo).
+   - No requiere cuenta de pago.
+
+Después de cada función: compilar, entregar el enlace y pedir al usuario que pruebe cosas
+concretas.
