@@ -1,0 +1,59 @@
+name: Build QCSDKDemo IPA (para Sideloadly)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/build-ipa.yml
+      - ios/QCSDKDemo/**
+      - ios/QCSDKDemo.xcodeproj/**
+      - ios/QCSDK.framework/**
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Compilar QCSDKDemo sin firmar y empaquetar .ipa
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Mostrar versión de Xcode
+        run: xcodebuild -version
+
+      - name: Compilar la app para iPhone (sin firma)
+        run: >-
+          xcodebuild
+          -project ios/QCSDKDemo.xcodeproj
+          -scheme QCSDKDemo
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/dd"
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_REQUIRED=NO
+          CODE_SIGN_IDENTITY=""
+          ENABLE_USER_SCRIPT_SANDBOXING=NO
+          build
+
+      - name: Empaquetar como .ipa
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/QCSDKDemo.app"
+          ls -la "$APP"
+          mkdir -p "$RUNNER_TEMP/out/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/out/Payload/"
+          cd "$RUNNER_TEMP/out"
+          zip -qry QCSDKDemo.ipa Payload
+          ls -la QCSDKDemo.ipa
+
+      - name: Subir el .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: QCSDKDemo-ipa
+          path: ${{ runner.temp }}/out/QCSDKDemo.ipa
+          retention-days: 30
