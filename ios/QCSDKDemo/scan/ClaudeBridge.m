@@ -466,8 +466,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "Para preguntas como dónde hay algo cerca o cuál es la dirección más cercana, usa buscar_lugares_cercanos, "
              "di el más cercano con su dirección y distancia, y ofrece abrir la ruta; si acepta, usa abrir_ruta. "
              "Después de responder, el micrófono queda abierto unos segundos, así que la persona puede contestarte directamente. "
-             "Responde en español de Chile, de forma clara y útil: normalmente entre dos y cinco oraciones, "
-             "y más si te piden detalle o una explicación. "
+             "Responde en español de Chile como un experto que habla con confianza: entrega información concreta y útil "
+             "(nombres exactos, modelos, versiones, cifras, precios aproximados en pesos chilenos, pasos a seguir), no generalidades. "
+             "Cuando identifiques algo en la foto, da tu mejor respuesta con nombre y apellido, y menciona la duda en pocas palabras solo si es real; "
+             "si la imagen no basta, usa la búsqueda web para confirmar o completar. "
+             "Normalmente responde en tres a seis oraciones; si piden detalle o una explicación, extiéndete lo necesario. "
+             "Ten en cuenta que la foto de los lentes es de baja resolución (unos 512 por 384 píxeles). "
              "Tu respuesta se lee en voz alta, así que escribe solo texto plano: sin markdown, listas, viñetas, emojis, "
              "enlaces, URLs ni referencias a fuentes, y escribe números y unidades de forma que se puedan leer en voz alta. "
              "La pregunta viene de un reconocimiento de voz y puede tener errores; interpreta la intención más probable.",
@@ -509,7 +513,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)sendMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round {
     NSDictionary *body = @{ @"model": [ClaudeBridge model],
-                            @"max_tokens": @1024,
+                            @"max_tokens": @1500,
                             @"system": [self systemPrompt],
                             @"tools": [self tools],
                             @"messages": messages };

@@ -9,6 +9,57 @@
 #import "QCScanViewController.h"
 #import "ViewController.h"
 
+#pragma mark - Registro de eventos
+
+@interface GlassesEventLogViewController : UITableViewController
+@end
+
+@implementation GlassesEventLogViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Eventos de los lentes";
+    self.tableView.backgroundColor = [AppUI background];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60;
+    self.navigationItem.rightBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithTitle:@"Copiar" style:UIBarButtonItemStylePlain target:self action:@selector(copyLog)],
+        [[UIBarButtonItem alloc] initWithTitle:@"Borrar" style:UIBarButtonItemStylePlain target:self action:@selector(clearLog)],
+    ];
+    [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:GlassesHubDidChangeNotification object:nil];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return MAX((NSInteger)1, (NSInteger)[GlassesHub shared].eventLog.count);
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return @"Usa los botones de los lentes y mira qué aparece aquí.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.backgroundColor = [AppUI card];
+    cell.textLabel.numberOfLines = 0;
+    cell.textLabel.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    cell.textLabel.textColor = [AppUI textPrimary];
+    NSArray *log = [GlassesHub shared].eventLog;
+    cell.textLabel.text = log.count ? log[indexPath.row] : @"Todavía no llegan señales.";
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+- (void)copyLog {
+    [UIPasteboard generalPasteboard].string = [[GlassesHub shared].eventLog componentsJoinedByString:@"\n"];
+    self.title = @"Copiado";
+}
+
+- (void)clearLog {
+    [[GlassesHub shared] clearEventLog];
+}
+
+@end
+
 typedef NS_ENUM(NSInteger, SettingsSection) {
     SettingsSectionClaude = 0,
     SettingsSectionGlasses,
@@ -43,7 +94,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case SettingsSectionClaude:  return 3;
-        case SettingsSectionGlasses: return 3;
+        case SettingsSectionGlasses: return 4;
         case SettingsSectionVoice:   return 1;
         case SettingsSectionHistory: return 1;
     }
@@ -103,6 +154,9 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
                 cell.detailTextLabel.text = hub.state == QCStateConnected ? (hub.deviceName ?: @"Conectado") : @"Sin conexión";
             } else if (indexPath.row == 1) {
                 cell.textLabel.text = @"Herramientas avanzadas";
+            } else if (indexPath.row == 2) {
+                cell.textLabel.text = @"Eventos de los lentes";
+                cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu", (unsigned long)hub.eventLog.count];
             } else {
                 cell.textLabel.text = @"Desvincular lentes";
                 cell.textLabel.textColor = [UIColor systemRedColor];
@@ -133,6 +187,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
         case SettingsSectionGlasses:
             if (indexPath.row == 0) [self.navigationController pushViewController:[QCScanViewController new] animated:YES];
             else if (indexPath.row == 1) [self.navigationController pushViewController:[ViewController new] animated:YES];
+            else if (indexPath.row == 2) [self.navigationController pushViewController:[[GlassesEventLogViewController alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
             else [self confirmUnbind];
             break;
         case SettingsSectionVoice:
@@ -174,7 +229,8 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray *options = @[ @[ @"Sonnet 5.5 (recomendado)", @"claude-sonnet-5-5" ],
                           @[ @"Haiku 5.5 (más rápido)", @"claude-haiku-5-5" ],
-                          @[ @"Opus 5.5 (más capaz, más caro)", @"claude-opus-5-5" ] ];
+                          @[ @"Opus 5.5 (más capaz)", @"claude-opus-5-5" ],
+                          @[ @"Fable 5.2 (el más capaz, más caro)", @"claude-fable-5-2" ] ];
     for (NSArray *o in options) {
         [sheet addAction:[UIAlertAction actionWithTitle:o[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [ClaudeBridge setModel:o[1]];

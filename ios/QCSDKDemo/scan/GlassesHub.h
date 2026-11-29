@@ -20,6 +20,10 @@ extern NSString * const GlassesHubDidChangeNotification;
 @property (nonatomic, readonly) BOOL charging;
 @property (nonatomic, readonly, nullable) NSString *deviceName;
 
+/// Registro de señales recibidas de los lentes (diagnóstico), más reciente primero.
+@property (nonatomic, readonly) NSArray<NSString *> *eventLog;
+- (void)clearEventLog;
+
 /// Vuelve a tomar los delegados del SDK (llamar en viewWillAppear de cada pantalla).
 - (void)claimDelegates;
 - (void)refreshBattery;
