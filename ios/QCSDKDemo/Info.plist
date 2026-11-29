@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDisplayName</key>
+	<string>Lentes IA</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -21,6 +23,16 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Se usa para entender las preguntas que le haces a Claude con los lentes.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -38,16 +50,6 @@
 			</array>
 		</dict>
 	</dict>
-	<key>NSRemindersUsageDescription</key>
-	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
-	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Para crear recordatorios cuando le pides a Claude que anote algo.</string>
-	<key>NSCalendarsUsageDescription</key>
-	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
-	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Se usa para entender las preguntas que le haces a Claude con los lentes.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
