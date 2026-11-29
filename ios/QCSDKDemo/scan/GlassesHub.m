@@ -154,6 +154,18 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     return @"";
 }
 
+- (void)claimDelegates {
+    [QCCentralManager shared].delegate = self;
+    [QCSDKManager shareInstance].delegate = self;
+    [self didState:[QCCentralManager shared].deviceState];
+}
+
+- (void)notify {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:GlassesHubDidChangeNotification object:self];
+    });
+}
+
 #pragma mark - Comandos
 
 - (void)refreshBattery {

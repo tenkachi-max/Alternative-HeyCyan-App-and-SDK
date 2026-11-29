@@ -51,6 +51,7 @@ jobs:
           CODE_SIGNING_REQUIRED=NO
           CODE_SIGN_IDENTITY=""
           ENABLE_USER_SCRIPT_SANDBOXING=NO
+          "WARNING_CFLAGS=\$(inherited) -Werror=incomplete-implementation"
           build
 
       - name: Empaquetar como .ipa
