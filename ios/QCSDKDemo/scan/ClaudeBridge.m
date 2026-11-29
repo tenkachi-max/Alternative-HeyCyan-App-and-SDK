@@ -715,7 +715,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 #pragma mark - Voz
 
 + (NSArray<AVSpeechSynthesisVoice *> *)spanishVoices {
-    NSArray *regions = @[@"es-MX", @"es-US", @"es-CL", @"es-ES"];
+    NSArray *regions = @[@"es-CL", @"es-MX", @"es-US", @"es-ES"];
     NSMutableArray *list = [NSMutableArray array];
     for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
         if ([v.language hasPrefix:@"es"]) [list addObject:v];
