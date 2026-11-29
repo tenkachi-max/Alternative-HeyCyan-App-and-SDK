@@ -15,6 +15,7 @@
 
 #import "QCScanViewController.h"
 #import "QCCentralManager.h"
+#import "scan/ClaudeBridge.h"
 
 typedef NS_ENUM(NSInteger, QGDeviceActionType) {
     /// Get hardware version, firmware version, and WiFi firmware versions
@@ -102,6 +103,16 @@ typedef NS_ENUM(NSInteger, QGDeviceActionType) {
                                                      target:self
                                                      action:@selector(rightAction)];
     self.navigationItem.rightBarButtonItem = self.rightItem;
+
+    // Botón para configurar y usar Claude.
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Claude"
+                                                                             style:UIBarButtonItemStylePlain
+                                                                            target:self
+                                                                            action:@selector(showClaudeMenu)];
+    __weak typeof(self) weakSelf = self;
+    [ClaudeBridge shared].statusHandler = ^(NSString *status) {
+        weakSelf.navigationItem.prompt = status.length ? status : nil;
+    };
     
     self.tableView = [[UITableView alloc] initWithFrame:self.view.bounds style:(UITableViewStylePlain)];
     self.tableView.backgroundColor = [UIColor clearColor];
@@ -132,8 +143,62 @@ typedef NS_ENUM(NSInteger, QGDeviceActionType) {
 
 - (void)didReceiveAIChatImageData:(NSData *)imageData {
     NSLog(@"didReceiveAIChatImageData");
-    self.aiImageData = imageData;
-    [self.tableView reloadData];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.aiImageData = imageData;
+        [self.tableView reloadData];
+    });
+    // Foto del botón de los lentes -> preguntarle a Claude.
+    [[ClaudeBridge shared] handleGlassesImage:imageData];
+}
+
+#pragma mark - Claude
+- (void)showClaudeMenu {
+    BOOL hasKey = [ClaudeBridge apiKey] != nil;
+    NSString *msg = hasKey
+        ? [NSString stringWithFormat:@"Clave guardada. Modelo: %@.\nUsa el botón de los lentes para preguntar con foto.", [ClaudeBridge model]]
+        : @"Falta la clave de la API (console.anthropic.com).";
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:@"Claude"
+                                                                  message:msg
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Preguntar sin foto" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[ClaudeBridge shared] askWithoutImage];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Conversación nueva" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [[ClaudeBridge shared] resetConversation];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Configurar clave y modelo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self showClaudeSettings];
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.barButtonItem = self.navigationItem.leftBarButtonItem;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)showClaudeSettings {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Configurar Claude"
+                                                                   message:@"Pega tu clave de API (déjala vacía para mantener la actual) y el modelo."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = [ClaudeBridge apiKey] ? @"Clave guardada (vacío = mantener)" : @"sk-ant-...";
+        tf.secureTextEntry = YES;
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = [ClaudeBridge model];
+        tf.placeholder = @"claude-sonnet-5-5";
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Guardar" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *key = alert.textFields[0].text ?: @"";
+        NSString *model = alert.textFields[1].text ?: @"";
+        if (key.length) [ClaudeBridge setApiKey:key];
+        [ClaudeBridge setModel:model];
+        self.navigationItem.prompt = @"Ajustes de Claude guardados";
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - Feature Fuctions
