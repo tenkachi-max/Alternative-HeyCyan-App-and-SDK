@@ -95,7 +95,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     switch (section) {
         case SettingsSectionClaude:  return 3;
         case SettingsSectionGlasses: return 4;
-        case SettingsSectionVoice:   return 1;
+        case SettingsSectionVoice:   return 2;
         case SettingsSectionHistory: return 1;
     }
     return 0;
@@ -116,7 +116,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
         return @"La clave se guarda cifrada en el llavero de este iPhone. Sonnet es el equilibrio recomendado; Haiku responde más rápido y cuesta menos.";
     }
     if (section == SettingsSectionVoice) {
-        return @"Para una voz más natural: Ajustes del iPhone > Accesibilidad > Contenido leído > Voces > Español, y descarga una voz \"mejorada\" o \"premium\". La app la usa sola.";
+        return @"Para una voz femenina más natural, descarga en Ajustes del iPhone > Accesibilidad > Contenido leído > Voces > Español la versión \"Premium\" o \"Mejorada\" de Paulina (México), Mónica (España) o Marisol (EE. UU.). Después elígela aquí arriba.";
     }
     return nil;
 }
@@ -164,7 +164,12 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
             }
             break;
         case SettingsSectionVoice:
-            cell.textLabel.text = @"Abrir Ajustes de voces";
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"Voz";
+                cell.detailTextLabel.text = [ClaudeBridge currentVoiceName];
+            } else {
+                cell.textLabel.text = @"Descargar voces más naturales";
+            }
             break;
         case SettingsSectionHistory:
             cell.textLabel.text = @"Borrar historial y capturas";
@@ -191,7 +196,8 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
             else [self confirmUnbind];
             break;
         case SettingsSectionVoice:
-            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+            if (indexPath.row == 0) [self chooseVoice:indexPath];
+            else [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
             break;
         case SettingsSectionHistory:
             [self confirmClearHistory];
@@ -234,6 +240,36 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     for (NSArray *o in options) {
         [sheet addAction:[UIAlertAction actionWithTitle:o[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [ClaudeBridge setModel:o[1]];
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+    sheet.popoverPresentationController.sourceView = cell ?: self.view;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)chooseVoice:(NSIndexPath *)indexPath {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Voz del asistente"
+                                                                   message:@"Las voces premium o mejoradas suenan mucho más naturales."
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Automática (mejor voz femenina)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [ClaudeBridge setVoiceIdentifier:nil];
+        [[ClaudeBridge shared] previewVoice];
+        [self.tableView reloadData];
+    }]];
+    NSArray<AVSpeechSynthesisVoice *> *voices = [ClaudeBridge spanishVoices];
+    NSUInteger count = MIN((NSUInteger)14, voices.count);
+    for (NSUInteger i = 0; i < count; i++) {
+        AVSpeechSynthesisVoice *v = voices[i];
+        NSString *quality = v.quality == AVSpeechSynthesisVoiceQualityPremium ? @" · premium"
+                          : v.quality == AVSpeechSynthesisVoiceQualityEnhanced ? @" · mejorada" : @"";
+        NSString *gender = v.gender == AVSpeechSynthesisVoiceGenderFemale ? @"♀ " : (v.gender == AVSpeechSynthesisVoiceGenderMale ? @"♂ " : @"");
+        NSString *title = [NSString stringWithFormat:@"%@%@ (%@)%@", gender, v.name, v.language, quality];
+        NSString *identifier = v.identifier;
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [ClaudeBridge setVoiceIdentifier:identifier];
+            [[ClaudeBridge shared] previewVoice];
             [self.tableView reloadData];
         }]];
     }

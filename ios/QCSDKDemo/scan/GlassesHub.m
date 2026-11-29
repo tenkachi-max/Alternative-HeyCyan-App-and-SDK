@@ -24,6 +24,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 - (NSString *)hex:(NSData *)data;
 - (void)collectData:(id)obj into:(NSMutableArray<NSData *> *)out depth:(NSInteger)depth;
 - (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report;
+- (NSData *)jpegFrom:(NSData *)data;
 @end
 
 @implementation GlassesHub
@@ -128,6 +129,17 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
 }
 
+/// Algunas respuestas traen una cabecera antes del JPEG: recortar desde FF D8.
+- (NSData *)jpegFrom:(NSData *)data {
+    if (data.length < 4) return data;
+    const uint8_t *b = data.bytes;
+    if (b[0] == 0xFF && b[1] == 0xD8) return data;
+    for (NSUInteger i = 0; i + 1 < MIN(data.length, (NSUInteger)256); i++) {
+        if (b[i] == 0xFF && b[i + 1] == 0xD8) return [data subdataWithRange:NSMakeRange(i, data.length - i)];
+    }
+    return data;
+}
+
 - (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report {
     if (type == 3) {
         // Algunos lentes mandan también el "soltar" (valor 0): solo reaccionamos a la activación.
@@ -140,12 +152,32 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
     if (type == 2) {
         self.lastPhotoReady = [NSDate date];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // Empieza a escucharte de inmediato mientras la foto se transfiere.
+        [[ClaudeBridge shared] photoIncoming];
+
+        NSInteger index = [report[@"index"] respondsToSelector:@selector(integerValue)] ? [report[@"index"] integerValue] : 0;
+        if (index != 1) {
+            // Foto del gesto de los lentes: el SDK no la descarga solo, se la pedimos.
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [QCSDKCmdCreator getThumbnail:index success:^(NSData *data, NSInteger w, NSInteger h) {
+                    NSData *jpeg = [self jpegFrom:data];
+                    [self addLog:[NSString stringWithFormat:@"Miniatura recibida %ldx%ld (%lu bytes)", (long)w, (long)h, (unsigned long)jpeg.length]];
+                    if (jpeg.length) {
+                        self.lastImageAt = [NSDate date];
+                        [[ClaudeBridge shared] handleGlassesImage:jpeg];
+                    }
+                } fail:^{
+                    [self addLog:@"No se pudo descargar la miniatura"];
+                }];
+            });
+        }
+        // Respaldo: si en unos segundos no llegó ninguna foto, pedir una nueva.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5;
-            BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 10;
+            BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 15;
             if (!arrived && !recentlyRequested) {
                 self.lastAutoPhotoRequest = [NSDate date];
-                [self addLog:@"Foto lista sin imagen: pidiendo foto de IA"];
+                [self addLog:@"La foto no llegó: pidiendo una foto de IA"];
                 [self takeAIPhoto];
             }
         });

@@ -8,6 +8,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -33,6 +34,8 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 
 /// Llamar cuando llega una foto de IA desde los lentes.
 - (void)handleGlassesImage:(NSData *)imageData;
+/// Los lentes avisaron que hay una foto en camino: empieza a escuchar sin esperarla.
+- (void)photoIncoming;
 /// Pregunta solo por voz, sin foto.
 - (void)askWithoutImage;
 /// Borra el contexto de la conversación (no el historial guardado).
@@ -46,6 +49,16 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 + (void)setModel:(NSString *)model;
 /// Seguir escuchando unos segundos después de responder (por defecto sí).
 + (BOOL)continueListening;
+
+/// Voces en español instaladas, primero las femeninas de mejor calidad.
++ (NSArray<AVSpeechSynthesisVoice *> *)spanishVoices;
+/// Voz elegida (nil = automática: la mejor voz femenina instalada).
++ (nullable NSString *)voiceIdentifier;
++ (void)setVoiceIdentifier:(nullable NSString *)identifier;
+/// Nombre legible de la voz que se está usando.
++ (NSString *)currentVoiceName;
+/// Dice una frase de prueba con la voz actual.
+- (void)previewVoice;
 + (void)setContinueListening:(BOOL)on;
 
 @end

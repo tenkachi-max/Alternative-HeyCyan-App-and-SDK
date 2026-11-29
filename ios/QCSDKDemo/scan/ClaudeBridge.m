@@ -16,6 +16,7 @@ static NSString * const kKeychainService   = @"lentes.claude.bridge";
 static NSString * const kKeychainAccount   = @"anthropic-api-key";
 static NSString * const kModelDefaultsKey  = @"ClaudeBridgeModel";
 static NSString * const kFollowUpKey       = @"ClaudeBridgeContinueListening";
+static NSString * const kVoiceKey          = @"ClaudeBridgeVoiceIdentifier";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
@@ -34,6 +35,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, strong) SFSpeechAudioBufferRecognitionRequest *request;
 @property (nonatomic, strong) SFSpeechRecognitionTask *task;
 @property (nonatomic, strong) NSData *pendingImage;
+@property (nonatomic, strong) NSData *queuedImage;   // foto que llegó mientras pensaba
+@property (nonatomic, assign) BOOL expectingImage;   // los lentes avisaron que viene una foto
+@property (nonatomic, assign) BOOL waitingForImage;  // ya terminaste de hablar y falta la foto
+@property (nonatomic, copy) NSString *waitingQuestion;
+@property (nonatomic, strong) NSTimer *waitTimer;
+@property (nonatomic, strong) NSDate *lastImageAt;
 @property (nonatomic, copy) NSString *transcript;
 @property (nonatomic, strong) NSTimer *silenceTimer;
 @property (nonatomic, strong) NSTimer *maxTimer;
@@ -214,7 +221,23 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 #pragma mark - Entradas
 
 - (void)handleGlassesImage:(NSData *)imageData {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self startQuestionWithImage:imageData]; });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        // La misma foto puede llegar por dos caminos del SDK: ignorar el duplicado.
+        if (self.lastImageAt && [[NSDate date] timeIntervalSinceDate:self.lastImageAt] < 3.0) return;
+        self.lastImageAt = [NSDate date];
+        [self startQuestionWithImage:imageData];
+    });
+}
+
+- (void)photoIncoming {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.busy) {
+            if (self.listening || self.listenAfterSpeech) self.expectingImage = YES;
+            return; // si está pensando, la foto se guarda cuando llegue
+        }
+        self.expectingImage = YES;
+        [self beginQuestionWithImage:nil];
+    });
 }
 
 - (void)askWithoutImage {
@@ -230,27 +253,52 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         }
         self.listenAfterSpeech = NO;
         self.followUpAfterSpeech = NO;
+        self.queuedImage = nil;
         if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
         [self finishWithStatus:@""];
     });
 }
 
 - (void)startQuestionWithImage:(NSData *)imageData {
+    if (self.waitingForImage && imageData) {
+        // Ya hiciste la pregunta y solo faltaba la foto: enviar ahora.
+        self.waitingForImage = NO;
+        [self.waitTimer invalidate]; self.waitTimer = nil;
+        [self askClaude:self.waitingQuestion image:imageData];
+        return;
+    }
     if (self.busy) {
         if (self.listening) {
-            if (imageData) self.pendingImage = imageData;  // usar la foto más reciente
-            if (!self.isFollowUp) return;
-            // Estaba esperando un seguimiento: empezar una pregunta nueva con esta foto.
-            [self cancelListening];
-        } else if (self.synth.isSpeaking) {
-            self.listenAfterSpeech = NO;
+            // Te estoy escuchando: la foto se suma a lo que estás diciendo.
+            if (imageData) {
+                self.pendingImage = imageData;
+                [self setStatus:@"Foto recibida, te escucho…"];
+                [self restartSilenceTimer:self.transcript.length ? kSilenceAfterTalk + 1.0 : kNoSpeechTimeout];
+            }
+            return;
+        }
+        if (self.synth.isSpeaking && !self.listenAfterSpeech) {
+            // Interrumpe la respuesta en curso y empieza una pregunta nueva.
             self.followUpAfterSpeech = NO;
             [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-        } else {
-            return; // todavía pensando la respuesta anterior
+            [self beginQuestionWithImage:imageData];
+            return;
         }
+        // Pensando (o diciendo "Te escucho"): guardar la foto para usarla apenas se pueda.
+        if (imageData) {
+            if (self.listenAfterSpeech) {
+                self.pendingImage = imageData;
+            } else {
+                self.queuedImage = imageData;
+                [self setStatus:@"Foto guardada: la uso apenas termine de responder"];
+            }
+        }
+        return;
     }
+    [self beginQuestionWithImage:imageData];
+}
 
+- (void)beginQuestionWithImage:(NSData *)imageData {
     self.busy = YES;
     self.pendingImage = imageData;
     [self beginBackgroundTask];
@@ -416,8 +464,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     self.pendingImage = nil;
 
     if (question.length == 0) {
-        if (image) {
-            question = @"Describe brevemente lo que estoy viendo.";
+        if (image || self.expectingImage) {
+            question = self.history.count
+                ? @"Aquí tienes otra foto. Úsala para responder lo que estábamos viendo."
+                : @"Describe brevemente lo que estoy viendo.";
         } else if (followUp) {
             [self finishWithStatus:@""];  // no dijo nada más: terminar en silencio
             return;
@@ -425,6 +475,21 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self speak:@"No te escuché." thenListen:NO followUp:NO];
             return;
         }
+    }
+    if (!image && self.expectingImage) {
+        // La foto sigue transfiriéndose: esperarla un momento antes de enviar.
+        self.waitingForImage = YES;
+        self.waitingQuestion = question;
+        [self setStatus:@"Esperando la foto de los lentes…"];
+        __weak typeof(self) weakSelf = self;
+        self.waitTimer = [NSTimer scheduledTimerWithTimeInterval:10.0 repeats:NO block:^(NSTimer *t) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self.waitingForImage) return;
+            self.waitingForImage = NO;
+            self.expectingImage = NO;
+            [self speak:@"No me llegó la foto de los lentes. Intenta de nuevo." thenListen:NO followUp:NO];
+        }];
+        return;
     }
     NSLog(@"[ClaudeBridge] pregunta: %@ (foto: %@)", question, image ? @"sí" : @"no");
     [self askClaude:question image:image];
@@ -493,6 +558,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)askClaude:(NSString *)question image:(NSData *)image {
+    self.expectingImage = NO;
+    self.waitingForImage = NO;
     [self setStatus:@"Pensando…"];
     [self.actionsThisTurn removeAllObjects];
 
@@ -647,16 +714,65 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 #pragma mark - Voz
 
-- (AVSpeechSynthesisVoice *)spanishVoice {
-    AVSpeechSynthesisVoice *best = nil;
-    for (NSString *lang in @[@"es-MX", @"es-US", @"es-CL", @"es-ES"]) {
-        for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
-            if (![v.language isEqualToString:lang]) continue;
-            if (!best || v.quality > best.quality) best = v;
-        }
-        if (best) return best;
++ (NSArray<AVSpeechSynthesisVoice *> *)spanishVoices {
+    NSArray *regions = @[@"es-MX", @"es-US", @"es-CL", @"es-ES"];
+    NSMutableArray *list = [NSMutableArray array];
+    for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
+        if ([v.language hasPrefix:@"es"]) [list addObject:v];
     }
-    return [AVSpeechSynthesisVoice voiceWithLanguage:@"es-MX"];
+    [list sortUsingComparator:^NSComparisonResult(AVSpeechSynthesisVoice *a, AVSpeechSynthesisVoice *b) {
+        BOOL fa = a.gender == AVSpeechSynthesisVoiceGenderFemale, fb = b.gender == AVSpeechSynthesisVoiceGenderFemale;
+        if (fa != fb) return fa ? NSOrderedAscending : NSOrderedDescending;
+        if (a.quality != b.quality) return a.quality > b.quality ? NSOrderedAscending : NSOrderedDescending;
+        NSUInteger ra = [regions indexOfObject:a.language], rb = [regions indexOfObject:b.language];
+        if (ra != rb) return ra < rb ? NSOrderedAscending : NSOrderedDescending;
+        return [a.name compare:b.name];
+    }];
+    return list;
+}
+
++ (NSString *)voiceIdentifier {
+    NSString *v = [[NSUserDefaults standardUserDefaults] stringForKey:kVoiceKey];
+    return v.length ? v : nil;
+}
+
++ (void)setVoiceIdentifier:(NSString *)identifier {
+    if (identifier.length) [[NSUserDefaults standardUserDefaults] setObject:identifier forKey:kVoiceKey];
+    else [[NSUserDefaults standardUserDefaults] removeObjectForKey:kVoiceKey];
+}
+
++ (AVSpeechSynthesisVoice *)selectedVoice {
+    NSString *saved = [self voiceIdentifier];
+    if (saved) {
+        AVSpeechSynthesisVoice *v = [AVSpeechSynthesisVoice voiceWithIdentifier:saved];
+        if (v) return v;
+    }
+    AVSpeechSynthesisVoice *best = [self spanishVoices].firstObject;
+    return best ?: [AVSpeechSynthesisVoice voiceWithLanguage:@"es-MX"];
+}
+
++ (NSString *)currentVoiceName {
+    AVSpeechSynthesisVoice *v = [self selectedVoice];
+    NSString *q = v.quality == AVSpeechSynthesisVoiceQualityPremium ? @" (premium)"
+                : v.quality == AVSpeechSynthesisVoiceQualityEnhanced ? @" (mejorada)" : @"";
+    return [NSString stringWithFormat:@"%@%@", v.name ?: @"Automática", q];
+}
+
+- (AVSpeechSynthesisVoice *)spanishVoice {
+    return [ClaudeBridge selectedVoice];
+}
+
+- (void)previewVoice {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.busy) return;
+        [self configureAudioSessionForSpeaking];
+        self.listenAfterSpeech = NO;
+        self.followUpAfterSpeech = NO;
+        self.busy = YES;
+        AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:@"Hola, así voy a sonar en tus lentes."];
+        u.voice = [self spanishVoice];
+        [self.synth speakUtterance:u];
+    });
 }
 
 - (void)speak:(NSString *)text thenListen:(BOOL)listen followUp:(BOOL)followUp {
@@ -676,6 +792,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (self.listenAfterSpeech) {
         self.listenAfterSpeech = NO;
         [self startListeningFollowUp:NO];
+    } else if (self.queuedImage) {
+        NSData *next = self.queuedImage;
+        self.queuedImage = nil;
+        self.followUpAfterSpeech = NO;
+        [self beginQuestionWithImage:next];
     } else if (self.followUpAfterSpeech) {
         self.followUpAfterSpeech = NO;
         // Pausa corta para que el Bluetooth vuelva al perfil manos libres.
@@ -696,6 +817,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)finishWithStatus:(NSString *)status {
     self.busy = NO;
     self.listening = NO;
+    self.expectingImage = NO;
+    self.waitingForImage = NO;
+    [self.waitTimer invalidate]; self.waitTimer = nil;
     [self deactivateAudioSession];
     [self setStatus:status];
     [self endBackgroundTask];
