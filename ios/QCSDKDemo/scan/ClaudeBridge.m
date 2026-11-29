@@ -231,12 +231,19 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)photoIncoming {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.busy) {
-            if (self.listening || self.listenAfterSpeech) self.expectingImage = YES;
-            return; // si está pensando, la foto se guarda cuando llegue
-        }
         self.expectingImage = YES;
-        [self beginQuestionWithImage:nil];
+        if (!self.busy) {
+            [self beginQuestionWithImage:nil];
+            return;
+        }
+        if (self.listening || self.listenAfterSpeech || self.waitingForImage) return; // la foto se sumará sola
+        if (self.synth.isSpeaking) {
+            // Estaba respondiendo: cortar y escuchar la pregunta sobre la nueva foto.
+            self.followUpAfterSpeech = NO;
+            [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+            [self beginQuestionWithImage:nil];
+        }
+        // Si está pensando, expectingImage queda activo y la foto se usará en la siguiente pregunta.
     });
 }
 
@@ -523,6 +530,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "Con la foto puedes leer y traducir textos (envases, carteles, menús, etiquetas), identificar productos, "
              "modelos de celulares, consolas o juegos, y explicar ingredientes, sabores o componentes. "
              "Si el texto de la foto no se alcanza a leer, dilo y pide que se acerque más. "
+             "Nunca describas ni supongas lo que hay frente a la persona si el mensaje actual no trae una foto: las fotos de turnos anteriores ya no sirven para eso. "
+             "Si la foto llega dañada (franjas o colores cruzados), dilo en una frase y pide repetirla. "
              "Herramientas: tienes búsqueda web para datos actuales (clima, noticias, precios, horarios, fichas técnicas, normas); "
              "úsala en vez de decir que no tienes acceso a la información. "
              "Si la persona dice anota, apunta, guarda o recuérdame, usa crear_recordatorio. "
@@ -560,6 +569,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)askClaude:(NSString *)question image:(NSData *)image {
     self.expectingImage = NO;
     self.waitingForImage = NO;
+    // Si no va foto, decirlo explícitamente para que el modelo no describa fotos anteriores.
+    NSString *sentQuestion = image ? question
+        : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, pídeme que haga el gesto de foto.]"];
     [self setStatus:@"Pensando…"];
     [self.actionsThisTurn removeAllObjects];
 
@@ -570,7 +582,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                                             @"media_type": [self mediaTypeForImage:image],
                                             @"data": [image base64EncodedStringWithOptions:0] } }];
     }
-    [content addObject:@{ @"type": @"text", @"text": question }];
+    [content addObject:@{ @"type": @"text", @"text": sentQuestion }];
 
     NSMutableArray *messages = [NSMutableArray arrayWithArray:self.history];
     [messages addObject:@{ @"role": @"user", @"content": content }];

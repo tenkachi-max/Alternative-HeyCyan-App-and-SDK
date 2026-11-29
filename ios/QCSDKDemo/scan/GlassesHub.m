@@ -19,12 +19,14 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastImageAt;
 @property (nonatomic, strong) NSDate *lastPhotoReady;
 @property (nonatomic, strong) NSDate *lastAutoPhotoRequest;
+@property (nonatomic, assign) BOOL thumbnailInFlight;
 - (void)notify;
 - (void)addLog:(NSString *)line;
 - (NSString *)hex:(NSData *)data;
 - (void)collectData:(id)obj into:(NSMutableArray<NSData *> *)out depth:(NSInteger)depth;
 - (NSString *)handleReportType:(NSInteger)type report:(NSDictionary *)report;
 - (NSData *)jpegFrom:(NSData *)data;
+- (void)checkPhotoArrivedAttempt:(NSInteger)attempt;
 @end
 
 @implementation GlassesHub
@@ -129,6 +131,24 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
 }
 
+- (void)checkPhotoArrivedAttempt:(NSInteger)attempt {
+    BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5;
+    if (arrived) return;
+    if (self.thumbnailInFlight) {
+        if (attempt < 2) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self checkPhotoArrivedAttempt:attempt + 1];
+            });
+        }
+        return;
+    }
+    BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 15;
+    if (recentlyRequested) return;
+    self.lastAutoPhotoRequest = [NSDate date];
+    [self addLog:@"La foto no llegó: pidiendo una foto de IA"];
+    [self takeAIPhoto];
+}
+
 /// Algunas respuestas traen una cabecera antes del JPEG: recortar desde FF D8.
 - (NSData *)jpegFrom:(NSData *)data {
     if (data.length < 4) return data;
@@ -156,30 +176,31 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         [[ClaudeBridge shared] photoIncoming];
 
         NSInteger index = [report[@"index"] respondsToSelector:@selector(integerValue)] ? [report[@"index"] integerValue] : 0;
-        if (index != 1) {
-            // Foto del gesto de los lentes: el SDK no la descarga solo, se la pedimos.
+        if (index != 1 && !self.thumbnailInFlight) {
+            // Foto del gesto de los lentes: el SDK no la descarga solo, se la pedimos (una sola vez).
+            self.thumbnailInFlight = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
                 [QCSDKCmdCreator getThumbnail:index success:^(NSData *data, NSInteger w, NSInteger h) {
+                    self.thumbnailInFlight = NO;
                     NSData *jpeg = [self jpegFrom:data];
-                    [self addLog:[NSString stringWithFormat:@"Miniatura recibida %ldx%ld (%lu bytes)", (long)w, (long)h, (unsigned long)jpeg.length]];
-                    if (jpeg.length) {
+                    const uint8_t *e = jpeg.length > 2 ? (const uint8_t *)jpeg.bytes + jpeg.length - 2 : NULL;
+                    BOOL complete = e && e[0] == 0xFF && e[1] == 0xD9;
+                    [self addLog:[NSString stringWithFormat:@"Miniatura recibida %ldx%ld (%lu bytes)%@", (long)w, (long)h,
+                                  (unsigned long)jpeg.length, complete ? @"" : @" INCOMPLETA"]];
+                    if (jpeg.length && complete) {
                         self.lastImageAt = [NSDate date];
                         [[ClaudeBridge shared] handleGlassesImage:jpeg];
                     }
                 } fail:^{
+                    self.thumbnailInFlight = NO;
                     [self addLog:@"No se pudo descargar la miniatura"];
                 }];
             });
         }
-        // Respaldo: si en unos segundos no llegó ninguna foto, pedir una nueva.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5;
-            BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 15;
-            if (!arrived && !recentlyRequested) {
-                self.lastAutoPhotoRequest = [NSDate date];
-                [self addLog:@"La foto no llegó: pidiendo una foto de IA"];
-                [self takeAIPhoto];
-            }
+        // Respaldo: si la foto no llega, pedir una nueva, pero nunca mientras otra se está transfiriendo
+        // (dos transferencias a la vez mezclan los datos y la foto llega con franjas).
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self checkPhotoArrivedAttempt:0];
         });
         return @"FOTO LISTA";
     }
