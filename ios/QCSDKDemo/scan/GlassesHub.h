@@ -41,6 +41,8 @@ extern NSString * const GlassesHubDidChangeNotification;
 /// Registro de señales recibidas de los lentes (diagnóstico), más reciente primero.
 @property (nonatomic, readonly) NSArray<NSString *> *eventLog;
 - (void)clearEventLog;
+/// Agrega una línea al registro (lo usan también el asistente y el audio).
+- (void)logEvent:(NSString *)line NS_SWIFT_NAME(logEvent(_:));
 
 /// Vuelve a tomar los delegados del SDK (llamar en viewWillAppear de cada pantalla).
 - (void)claimDelegates;

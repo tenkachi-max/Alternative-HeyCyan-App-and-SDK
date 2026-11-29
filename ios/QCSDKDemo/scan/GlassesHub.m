@@ -65,6 +65,8 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     [self notify];
 }
 
+- (void)logEvent:(NSString *)line { [self addLog:line]; }
+
 - (void)addLog:(NSString *)line {
     NSDateFormatter *f = [[NSDateFormatter alloc] init];
     f.dateFormat = @"HH:mm:ss";
@@ -183,6 +185,13 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         if (index != 1 && !self.thumbnailInFlight) {
             // Foto del gesto de los lentes: el SDK no la descarga solo, se la pedimos (una sola vez).
             self.thumbnailInFlight = YES;
+            // Si el SDK nunca contesta, no quedar bloqueados: las siguientes fotos no se pedirían.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (self.thumbnailInFlight && [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady] >= 14.5) {
+                    self.thumbnailInFlight = NO;
+                    [self addLog:@"La miniatura no respondió en 15 s"];
+                }
+            });
             dispatch_async(dispatch_get_main_queue(), ^{
                 [QCSDKCmdCreator getThumbnail:index success:^(NSData *data, NSInteger w, NSInteger h) {
                     self.thumbnailInFlight = NO;

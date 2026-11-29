@@ -11,3 +11,4 @@
 #import "GlassesHub.h"
 #import "ClaudeBridge.h"
 #import "ClaudeTools.h"
+#import "LensSpeechPlayer.h"

@@ -54,6 +54,7 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
     private var speaking = false
     private var pendingSegments: [String] = []
     private var translating = false
+    private var listenStarted = Date()
 
     override init() {
         super.init()
@@ -83,7 +84,8 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
                     ClaudeBridge.shared().stop()
                     ClaudeBridge.shared().suspended = true
                     self.running = true
-                    self.startListening()
+                    // Dejar que el asistente suelte el audio antes de abrir el micrófono.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.startListening() }
                 }
             }
         }
@@ -93,6 +95,8 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
         running = false
         stopListening()
         synth.stopSpeaking(at: .immediate)
+        LensSpeechPlayer.shared().stop()
+        speaking = false
         ClaudeBridge.shared().suspended = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -138,6 +142,7 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
             self.error = "No pude abrir el micrófono."
             return
         }
+        listenStarted = Date()
 
         task = recognizer.recognitionTask(with: req) { [weak self] result, err in
             DispatchQueue.main.async {
@@ -148,8 +153,10 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
                     self.restartSilenceTimer()
                     if result.isFinal { self.commitSegment() }
                 } else if err != nil {
-                    // El reconocedor se corta solo cada ~1 minuto: reiniciar.
-                    self.commitSegment()
+                    // El reconocedor se corta solo cada ~1 minuto (o tras un rato en silencio): reiniciar,
+                    // con una pausa si falla de inmediato para no entrar en un ciclo.
+                    let quick = Date().timeIntervalSince(self.listenStarted) < 1.5
+                    self.commitSegment(restartDelay: quick ? 1.0 : 0)
                 }
             }
         }
@@ -182,7 +189,7 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
     }
 
     /// Cierra la frase actual, la traduce y vuelve a escuchar.
-    private func commitSegment() {
+    private func commitSegment(restartDelay: TimeInterval = 0) {
         let text = partial.trimmingCharacters(in: .whitespacesAndNewlines)
         stopListening()
         partial = ""
@@ -190,7 +197,15 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
             pendingSegments.append(text)
             translateNext()
         }
-        if running && !speaking { startListening() }
+        guard running, !speaking else { return }
+        if restartDelay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + restartDelay) { [weak self] in
+                guard let self = self, self.running, !self.speaking, self.request == nil else { return }
+                self.startListening()
+            }
+        } else {
+            startListening()
+        }
     }
 
     // MARK: Traducción
@@ -249,7 +264,18 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
         } else {
             utterance.voice = AVSpeechSynthesisVoice(language: language.id)
         }
-        synth.speak(utterance)
+        let rate = AVSpeechUtteranceDefaultSpeechRate * LensSpeechPlayer.speechRateFactor
+        utterance.rate = max(AVSpeechUtteranceMinimumSpeechRate, min(AVSpeechUtteranceMaximumSpeechRate, rate))
+        guard LensSpeechPlayer.enhancedVoice else { synth.speak(utterance); return }
+        LensSpeechPlayer.shared().speak(utterance, leadIn: useGlassesMic ? 0.3 : 0.1) { [weak self] played in
+            guard let self = self, self.speaking else { return }
+            if played {
+                self.speaking = false
+                if self.running { self.startListening() }
+            } else {
+                if let again = utterance.copy() as? AVSpeechUtterance { self.synth.speak(again) }  // la voz optimizada falló: usar la normal
+            }
+        }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

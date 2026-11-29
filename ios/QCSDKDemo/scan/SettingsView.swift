@@ -80,6 +80,9 @@ struct SettingsView: View {
                     NavigationLink(destination: VoicePickerView()) {
                         row("waveform", "Voz del asistente", detail: ClaudeBridge.currentVoiceName())
                     }
+                    NavigationLink(destination: AudioSettingsView()) {
+                        row("speaker.wave.3.fill", "Sonido en los lentes", detail: LensSpeechPlayer.enhancedVoice ? "Optimizado" : "Normal")
+                    }
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     } label: { row("arrow.down.circle", "Descargar voces más naturales") }
@@ -231,6 +234,73 @@ struct VoicePickerView: View {
                 if selected == id { Image(systemName: "checkmark").foregroundColor(Theme.accent) }
             }
         }
+    }
+}
+
+// MARK: - Sonido
+
+struct AudioSettingsView: View {
+    @State private var enhanced = LensSpeechPlayer.enhancedVoice
+    @State private var rate = Double(LensSpeechPlayer.speechRateFactor)
+    @State private var volume = Double(LensSpeechPlayer.extraVolumeDB)
+    @State private var clarity = Double(LensSpeechPlayer.clarityDB)
+    @State private var phoneMic = ClaudeBridge.useiPhoneMic()
+
+    var body: some View {
+        List {
+            Section(footer: Text("Pasa la voz por un ecualizador, un compresor y un limitador pensados para los parlantes pequeños de los lentes: quita graves que no pueden reproducir, realza la voz y sube el volumen sin saturar.")) {
+                Toggle(isOn: $enhanced) { Label("Voz optimizada para lentes", systemImage: "waveform.badge.plus") }
+                    .tint(Theme.accent)
+                    .onChange(of: enhanced) { LensSpeechPlayer.enhancedVoice = $0 }
+            }
+
+            Section(header: Text("Ajuste fino"), footer: Text("Toca \"Probar\" después de mover un control para escuchar cómo queda.")) {
+                sliderRow("Volumen extra", value: $volume, range: 0...10, step: 1, text: "+\(Int(volume)) dB")
+                .disabled(!enhanced)
+                sliderRow("Claridad", value: $clarity, range: 0...9, step: 1, text: "+\(Int(clarity)) dB")
+                .disabled(!enhanced)
+                sliderRow("Velocidad", value: $rate, range: 0.8...1.3, step: 0.05, text: String(format: "%.2fx", rate))
+                Button {
+                    ClaudeBridge.shared().previewVoice()
+                } label: { Label("Probar", systemImage: "play.circle.fill") }
+            }
+
+            Section(header: Text("Micrófono para preguntar"),
+                    footer: Text("Bluetooth tiene dos modos: \"música\" (buena calidad, sin micrófono) y \"llamada\" (con micrófono, pero suena como teléfono antiguo). Con el micrófono de los lentes, los lentes cambian de modo en cada pregunta. Con el micrófono del iPhone la voz queda siempre en calidad de música y responde más rápido, pero el iPhone tiene que estar cerca de tu boca (en la mano o el bolsillo de la camisa).")) {
+                Picker(selection: $phoneMic) {
+                    Text("Micrófono de los lentes").tag(false)
+                    Text("Micrófono del iPhone (mejor sonido)").tag(true)
+                } label: { EmptyView() }
+                .pickerStyle(.inline)
+                .onChange(of: phoneMic) { ClaudeBridge.setUseiPhoneMic($0) }
+            }
+
+            Section(header: Text("Consejos")) {
+                Label("Sube el volumen con los botones del iPhone mientras habla la IA: el volumen de los lentes es aparte del de las llamadas.", systemImage: "speaker.plus")
+                Label("Descarga una voz \"mejorada\" o \"premium\" (Francisca mejorada) en Ajustes → Accesibilidad → Contenido leído → Voces.", systemImage: "arrow.down.circle")
+            }
+            .font(.system(size: 14))
+            .foregroundColor(Theme.textSecondary)
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Sonido en los lentes")
+        .onChange(of: volume) { LensSpeechPlayer.extraVolumeDB = Float($0) }
+        .onChange(of: clarity) { LensSpeechPlayer.clarityDB = Float($0) }
+        .onChange(of: rate) { LensSpeechPlayer.speechRateFactor = Float($0) }
+    }
+
+    private func sliderRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double,
+                           text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(text).foregroundColor(Theme.textSecondary).font(.system(size: 15, design: .rounded))
+            }
+            Slider(value: value, in: range, step: step)
+            .tint(Theme.accent)
+        }
+        .padding(.vertical, 4)
     }
 }
 
