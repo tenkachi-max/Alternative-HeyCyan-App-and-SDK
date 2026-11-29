@@ -42,7 +42,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         _deviceName = [QCCentralManager shared].connectedPeripheral.name;
         _log = [NSMutableArray array];
         // Escuchamos las notificaciones internas del SDK para detectar los botones de los lentes.
-        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sdkNotification:) name:nil object:nil];
+        for (NSString *n in @[@"QCDataUpdateReportNotification", @"OdmNotify_D2P"]) {
+            [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sdkNotification:) name:n object:nil];
+        }
     }
     return self;
 }
@@ -92,14 +94,17 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
     // El SDK publica los reportes de los lentes como un diccionario con "type"
     // (1 fotos/videos, 2 foto de IA lista, 3 botón de IA/micrófono, 5 batería, 0x71/0x72 imagen).
-    if ([note.object isKindOfClass:[NSDictionary class]] && note.object[@"type"]) {
-        NSDictionary *report = note.object;
-        NSInteger type = [report[@"type"] integerValue];
+    NSDictionary *report = [note.object isKindOfClass:[NSDictionary class]] ? (NSDictionary *)note.object : nil;
+    id typeValue = report[@"type"];
+    if (report && [typeValue respondsToSelector:@selector(integerValue)]) {
+        NSInteger type = [typeValue integerValue];
         if (type == 0x71 || type == 0x72) return; // trozos de imagen: demasiado ruido
-        NSMutableDictionary *shown = [report mutableCopy];
-        [shown removeObjectForKey:@"data"];
-        NSString *desc = [[shown.description stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
-                          stringByReplacingOccurrencesOfString:@"    " withString:@""];
+        NSMutableArray *parts = [NSMutableArray array];
+        for (id key in report) {
+            if ([key isEqual:@"data"]) continue;
+            [parts addObject:[NSString stringWithFormat:@"%@=%@", key, report[key]]];
+        }
+        NSString *desc = [parts componentsJoinedByString:@", "];
         NSString *event = [self handleReportType:type report:report];
         [self addLog:[NSString stringWithFormat:@"Reporte tipo %ld%@ %@", (long)type,
                       event.length ? [NSString stringWithFormat:@" [%@]", event] : @"", desc]];
