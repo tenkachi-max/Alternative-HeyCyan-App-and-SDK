@@ -158,7 +158,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
 /// "37 trozos en 6.1 s" (o "sin trozos"), para el registro.
 - (NSString *)transferSummary {
-    NSString *mic = [ClaudeBridge useiPhoneMic] ? @"micrófono del iPhone" : @"micrófono de los lentes";
+    NSString *mic = [ClaudeBridge micSourceName];
     if (self.photoChunks == 0 || !self.firstChunkAt) return [NSString stringWithFormat:@"sin trozos; %@", mic];
     return [NSString stringWithFormat:@"%ld trozos en %.1f s; %@", (long)self.photoChunks,
             [self.lastChunkAt timeIntervalSinceDate:self.firstChunkAt], mic];

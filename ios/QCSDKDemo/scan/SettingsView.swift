@@ -249,7 +249,7 @@ struct AudioSettingsView: View {
     @State private var rate = Double(LensSpeechPlayer.speechRateFactor)
     @State private var volume = Double(LensSpeechPlayer.extraVolumeDB)
     @State private var clarity = Double(LensSpeechPlayer.clarityDB)
-    @State private var phoneMic = ClaudeBridge.useiPhoneMic()
+    @State private var micSource = ClaudeBridge.micSource().rawValue
 
     var body: some View {
         List {
@@ -271,13 +271,14 @@ struct AudioSettingsView: View {
             }
 
             Section(header: Text("Micrófono para preguntar"),
-                    footer: Text("Bluetooth tiene dos modos: \"música\" (buena calidad, sin micrófono) y \"llamada\" (con micrófono, pero suena como teléfono antiguo). Con el micrófono de los lentes, los lentes cambian de modo en cada pregunta. Con el micrófono del iPhone la voz queda siempre en calidad de música y responde más rápido, pero el iPhone tiene que estar cerca de tu boca (en la mano o el bolsillo de la camisa).")) {
-                Picker(selection: $phoneMic) {
-                    Text("Micrófono de los lentes").tag(false)
-                    Text("Micrófono del iPhone (mejor sonido)").tag(true)
+                    footer: Text("Lentes por datos (nuevo): los lentes mandan tu voz como datos, como la app HeyCyan. No usa el micrófono del iPhone ni el modo llamada, así que funciona con la app cerrada y el sonido queda siempre en calidad de música. Si falla, usa el micrófono de siempre.\n\nBluetooth tiene dos modos: \"música\" (buena calidad, sin micrófono) y \"llamada\" (con micrófono, pero suena como teléfono antiguo). Con \"Lentes (modo llamada)\" los lentes cambian de modo en cada pregunta. Con el micrófono del iPhone la voz queda en calidad de música, pero el iPhone tiene que estar cerca de tu boca.")) {
+                Picker(selection: $micSource) {
+                    Text("Lentes por datos (nuevo)").tag(ClaudeMicSource.glassesData.rawValue)
+                    Text("Lentes (modo llamada)").tag(ClaudeMicSource.glassesCall.rawValue)
+                    Text("Micrófono del iPhone").tag(ClaudeMicSource.phone.rawValue)
                 } label: { EmptyView() }
                 .pickerStyle(.inline)
-                .onChange(of: phoneMic) { ClaudeBridge.setUseiPhoneMic($0) }
+                .onChange(of: micSource) { ClaudeBridge.setMicSource(ClaudeMicSource(rawValue: $0) ?? .glassesCall) }
             }
 
             Section(header: Text("Consejos")) {

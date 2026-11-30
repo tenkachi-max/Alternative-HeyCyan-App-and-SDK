@@ -73,6 +73,8 @@ están en Objective-C.
 | `GlassesHub.h/.m` | Conexión con los lentes (QCSDK): estado, batería, fotos/videos, Wi-Fi, botones, registro de eventos. Es el delegado de `QCCentralManager` y `QCSDKManager`. |
 | `ClaudeBridge.h/.m` | El asistente: escucha (SFSpeechRecognizer es-CL), llama a la API de Claude con herramientas, habla la respuesta y guarda el historial en `Documents/claude_historial.json` y `Documents/capturas/`. |
 | `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
+| `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
+| `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
@@ -102,7 +104,7 @@ están en Objective-C.
   El respaldo solo pide otra foto si la transferencia está detenida (nunca a mitad de una).
 - Confirmado por el usuario: con el micrófono de los lentes (perfil de llamada, HFP) las fotos
   tardan bastante más en llegar; con el micrófono del iPhone llegan casi al instante.
-- **Voz como datos (en investigación, muy prometedor).** iOS no deja *empezar* a grabar el micrófono
+- **Voz como datos (confirmado, implementado en `GlassesVoiceStream`).** iOS no deja *empezar* a grabar el micrófono
   (ni el de los lentes por HFP) con la app en segundo plano (error `what`, 2003329396). La app
   HeyCyan funciona igual con la app cerrada y sin punto naranja. La prueba `AudioProbe` (Ajustes →
   Lentes → "Prueba: ¿la voz llega como datos?") mostró que, con `setDeviceMode:
@@ -114,8 +116,14 @@ están en Objective-C.
   **Confirmado:** decodificado como Opus en iOS (`AVAudioConverter`, `kAudioFormatOpus`, 16 kHz,
   320 frames/paquete) se escucha la voz del usuario. Formato: `bc 59 28 00 <2 bytes> <40 bytes>`;
   los 40 bytes son un paquete Opus (TOC `4b` = SILK WB 20 ms con relleno, o `48` sin relleno).
-  Problema: el envío se corta a los ~5 s. Se prueba con `sendVoiceHeartbeat` cada 1 s y
-  reactivando el modo si pasa 1 s sin audio. El botón de voz manda `bc 44 02 00 00 20 01 00`.
+  Con `sendVoiceHeartbeat` cada 1 s llegan 50 paquetes/s sin cortes (sin latido corta a ~5 s).
+  El SDK **no publica** esos paquetes: se leen poniendo un intermediario (`NSProxy`) delante del
+  delegado del `CBPeripheral`. El botón de voz manda `bc 44 02 00 00 20 01 00`. Suena algo
+  robótico (SILK ~16 kbps), suficiente para el reconocimiento de voz.
+- `ClaudeBridge` tiene tres fuentes de voz (`+micSource`): lentes por datos (`GlassesVoiceStream`
+  → Opus → `SFSpeechAudioBufferRecognitionRequest`; la sesión de audio queda en A2DP), lentes
+  en modo llamada (HFP) y micrófono del iPhone. Si la voz por datos falla, vuelve al micrófono
+  (`dataMicFailed`) y lo anota en el registro.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.

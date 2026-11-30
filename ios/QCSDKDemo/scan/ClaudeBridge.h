@@ -17,6 +17,17 @@ extern NSString * const ClaudeBridgeStatusNotification;
 /// Se publica cuando cambia el historial de conversaciones.
 extern NSString * const ClaudeBridgeEntriesNotification;
 
+/// De dónde sale la voz de las preguntas.
+typedef NS_ENUM(NSInteger, ClaudeMicSource) {
+    /// Micrófono de los lentes como micrófono Bluetooth (los lentes pasan a modo llamada).
+    ClaudeMicSourceGlassesCall = 0,
+    /// Micrófono del iPhone.
+    ClaudeMicSourcePhone = 1,
+    /// La voz de los lentes llega como datos por Bluetooth LE (sin el micrófono de iOS):
+    /// funciona con la app cerrada y sin modo llamada. Si falla, usa el micrófono de siempre.
+    ClaudeMicSourceGlassesData = 2,
+};
+
 @interface ClaudeBridge : NSObject
 
 + (instancetype)shared;
@@ -74,6 +85,10 @@ extern NSString * const ClaudeBridgeEntriesNotification;
 /// (sin pasar al perfil de llamada) y responde más rápido. Por defecto NO (micrófono de los lentes).
 + (BOOL)useiPhoneMic;
 + (void)setUseiPhoneMic:(BOOL)on;
++ (ClaudeMicSource)micSource;
++ (void)setMicSource:(ClaudeMicSource)source;
+/// Nombre legible de la fuente de voz actual (para el registro).
++ (NSString *)micSourceName;
 
 @end
 

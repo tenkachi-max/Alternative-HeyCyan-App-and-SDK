@@ -6,6 +6,7 @@
 #import "ClaudeBridge.h"
 #import "ClaudeTools.h"
 #import "ClaudeStream.h"
+#import "GlassesVoiceStream.h"
 #import "LensSpeechPlayer.h"
 #import "GlassesHub.h"
 #import <AVFoundation/AVFoundation.h>
@@ -22,6 +23,7 @@ static NSString * const kFollowUpKey       = @"ClaudeBridgeContinueListening";
 static NSString * const kVoiceKey          = @"ClaudeBridgeVoiceIdentifier";
 static NSString * const kPhoneMicKey       = @"ClaudeBridgeUsePhoneMic";
 static NSString * const kStreamingKey      = @"ClaudeBridgeStreaming";
+static NSString * const kMicSourceKey      = @"ClaudeBridgeMicSource";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
@@ -84,6 +86,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, strong) NSMutableArray<AVSpeechUtterance *> *plainQueue;
 @property (nonatomic, strong) NSDate *questionSentAt;
 @property (nonatomic, copy) NSString *lastLoggedRoute;
+@property (nonatomic, assign) BOOL listeningByData;   // escuchando la voz de los lentes como datos
+@property (nonatomic, assign) BOOL dataMicFailed;     // falló en esta pregunta: usar el micrófono
 @end
 
 @implementation ClaudeBridge
@@ -185,8 +189,38 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (on) [ClaudeBridge shared].streamingBroken = NO;  // volver a intentarlo
 }
 
-+ (BOOL)useiPhoneMic { return [[NSUserDefaults standardUserDefaults] boolForKey:kPhoneMicKey]; }
-+ (void)setUseiPhoneMic:(BOOL)on { [[NSUserDefaults standardUserDefaults] setBool:on forKey:kPhoneMicKey]; }
++ (ClaudeMicSource)micSource {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    id v = [d objectForKey:kMicSourceKey];
+    if (v) {
+        NSInteger n = [v integerValue];
+        if (n >= ClaudeMicSourceGlassesCall && n <= ClaudeMicSourceGlassesData) return (ClaudeMicSource)n;
+    }
+    return [d boolForKey:kPhoneMicKey] ? ClaudeMicSourcePhone : ClaudeMicSourceGlassesCall;  // ajuste antiguo
+}
+
++ (void)setMicSource:(ClaudeMicSource)source {
+    [[NSUserDefaults standardUserDefaults] setInteger:source forKey:kMicSourceKey];
+}
+
++ (NSString *)micSourceName {
+    switch ([self micSource]) {
+        case ClaudeMicSourcePhone: return @"micrófono del iPhone";
+        case ClaudeMicSourceGlassesData: return @"voz de los lentes por datos";
+        default: return @"micrófono de los lentes";
+    }
+}
+
++ (BOOL)useiPhoneMic { return [self micSource] == ClaudeMicSourcePhone; }
++ (void)setUseiPhoneMic:(BOOL)on { [self setMicSource:on ? ClaudeMicSourcePhone : ClaudeMicSourceGlassesCall]; }
+
+/// Sin cambio de perfil Bluetooth (los lentes no pasan a modo llamada): pausas más cortas.
++ (BOOL)noProfileSwitch { return [self micSource] != ClaudeMicSourceGlassesCall; }
+
+/// Escuchar la voz de los lentes como datos en esta pregunta.
+- (BOOL)listenByData {
+    return [ClaudeBridge micSource] == ClaudeMicSourceGlassesData && !self.dataMicFailed;
+}
 
 - (void)log:(NSString *)line {
     NSLog(@"[ClaudeBridge] %@", line);
@@ -426,6 +460,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)beginQuestionWithImage:(NSData *)imageData {
     self.busy = YES;
     self.listenRestarts = 0;
+    self.dataMicFailed = NO;
     self.pendingImage = imageData;
     [self beginBackgroundTask];
 
@@ -595,6 +630,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         [self speak:@"El reconocimiento de voz no está disponible ahora." thenListen:NO followUp:NO];
         return;
     }
+    if ([self listenByData]) {
+        [self startListeningByDataFollowUp:followUp];
+        return;
+    }
     if (![self configureAudioSessionForListening]) {
         if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
             // Avisar en vez de quedarse callada (decirlo no necesita el micrófono).
@@ -647,6 +686,40 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         return;
     }
 
+    [self runRecognition:req followUp:followUp];
+}
+
+/// La voz llega de los lentes como datos: no se usa el micrófono de iOS ni el modo llamada, así
+/// que funciona con la app cerrada. Si no llega audio, se vuelve al micrófono de siempre.
+- (void)startListeningByDataFollowUp:(BOOL)followUp {
+    self.isFollowUp = followUp;
+    self.transcript = @"";
+    SFSpeechAudioBufferRecognitionRequest *req = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    req.shouldReportPartialResults = YES;
+    if (self.recognizer.supportsOnDeviceRecognition) req.requiresOnDeviceRecognition = YES;
+    self.request = req;
+    self.listeningByData = YES;
+    __weak typeof(self) weakSelf = self;
+    [[GlassesVoiceStream shared] startWithAudio:^(AVAudioPCMBuffer *buffer) {
+        [req appendAudioPCMBuffer:buffer];
+    } failure:^(NSString *reason) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.listening || self.request != req) return;
+        self.dataMicFailed = YES;
+        if (self.transcript.length) {
+            [self log:@"La voz por datos se cortó: se envía lo que alcanzó a escuchar"];
+            [self finishListening];
+            return;
+        }
+        [self log:@"La voz por datos no funcionó: se usa el micrófono"];
+        [self cancelListening];
+        [self startListeningFollowUp:followUp];
+    }];
+    [self runRecognition:req followUp:followUp];
+}
+
+/// Reconocimiento de voz y temporizadores, igual para el micrófono y para la voz por datos.
+- (void)runRecognition:(SFSpeechAudioBufferRecognitionRequest *)req followUp:(BOOL)followUp {
     self.listening = YES;
     [self setStatus:followUp ? @"¿Algo más? Te escucho…" : @"Escuchando…"];
 
@@ -654,7 +727,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     self.task = [self.recognizer recognitionTaskWithRequest:req resultHandler:^(SFSpeechRecognitionResult *result, NSError *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self || !self.listening) return;
+            if (!self || !self.listening || self.request != req) return;  // de una escucha anterior
             if (result) {
                 self.transcript = result.bestTranscription.formattedString ?: @"";
                 [self restartSilenceTimer:kSilenceAfterTalk];
@@ -681,6 +754,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 /// Detiene el micrófono sin enviar nada.
 - (void)cancelListening {
     self.listening = NO;
+    if (self.listeningByData) {
+        self.listeningByData = NO;
+        [[GlassesVoiceStream shared] stop];
+    }
     [self.silenceTimer invalidate]; self.silenceTimer = nil;
     [self.maxTimer invalidate];     self.maxTimer = nil;
     if (self.engine.isRunning) [self.engine stop];
@@ -1339,7 +1416,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         [self log:[NSString stringWithFormat:@"Primera frase lista en %.1f s", -[self.questionSentAt timeIntervalSinceNow]]];
     }
     // Pausa inicial: da tiempo a que el Bluetooth cambie de perfil sin cortar la primera palabra.
-    self.streamLeadIn = [ClaudeBridge useiPhoneMic] ? 0.12 : 0.35;
+    self.streamLeadIn = [ClaudeBridge noProfileSwitch] ? 0.12 : 0.35;
     if (self.streamPlainVoice) return;
 
     NSUInteger t = self.speechToken;
@@ -1419,7 +1496,8 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 
 - (void)speak:(NSString *)text thenListen:(BOOL)listen followUp:(BOOL)followUp {
     [self stopTalking];
-    if (listen) [self configureAudioSessionForListening];
+    // Con la voz por datos no se usa el micrófono: la sesión queda en calidad de música.
+    if (listen && ![self listenByData]) [self configureAudioSessionForListening];
     else [self configureAudioSessionForSpeaking];  // si falla, ya probó el respaldo y lo anotó
     self.listenAfterSpeech = listen;
     self.followUpAfterSpeech = followUp;
@@ -1428,7 +1506,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
     NSUInteger t = self.speechToken;
     self.talking = YES;
     // Pausa inicial: da tiempo a que el Bluetooth cambie de perfil sin cortar la primera palabra.
-    NSTimeInterval leadIn = [ClaudeBridge useiPhoneMic] ? 0.12 : 0.35;
+    NSTimeInterval leadIn = [ClaudeBridge noProfileSwitch] ? 0.12 : 0.35;
     if ([LensSpeechPlayer enhancedVoice]) {
         [[LensSpeechPlayer shared] speak:[self utteranceFor:text] leadIn:leadIn completion:^(BOOL played) {
             if (t != self.speechToken) return;
@@ -1498,7 +1576,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
     } else if (self.followUpAfterSpeech) {
         self.followUpAfterSpeech = NO;
         // Pausa corta para que el Bluetooth vuelva al perfil manos libres.
-        NSTimeInterval gap = [ClaudeBridge useiPhoneMic] ? 0.15 : 0.6;
+        NSTimeInterval gap = [ClaudeBridge noProfileSwitch] ? 0.15 : 0.6;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(gap * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (self.busy && !self.listening && !self.talking && !self.thinking) [self startListeningFollowUp:YES];
         });
@@ -1527,7 +1605,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 - (void)inputEngineChanged:(NSNotification *)note {
     if (note.object != self.engine) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.listening) return;
+        if (!self.listening || self.listeningByData) return;
         if (self.transcript.length) {
             // Ya habías hablado: enviar lo que se alcanzó a escuchar.
             [self finishListening];
