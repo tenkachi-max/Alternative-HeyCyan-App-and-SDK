@@ -25,6 +25,7 @@ static NSString * const kVoiceKey          = @"ClaudeBridgeVoiceIdentifier";
 static NSString * const kPhoneMicKey       = @"ClaudeBridgeUsePhoneMic";
 static NSString * const kStreamingKey      = @"ClaudeBridgeStreaming";
 static NSString * const kMicSourceKey      = @"ClaudeBridgeMicSource";
+static NSString * const kBeepCueKey        = @"ClaudeBridgeBeepCue";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
@@ -92,6 +93,19 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) BOOL waitingPhotoToListen;  // foto en camino: se escucha cuando llegue
 @property (nonatomic, strong) NSTimer *photoWaitTimer;
 @property (nonatomic, strong) NSDate *photoWaitStarted;
+// Bip para avisar que ya escucha.
+@property (nonatomic, strong) AVAudioEngine *cueEngine;
+@property (nonatomic, strong) AVAudioPlayerNode *cueNode;
+// Rendimiento: tiempos por etapa y compatibilidad con la API.
+@property (nonatomic, strong) NSDate *listenStartedAt;
+@property (nonatomic, assign) NSTimeInterval listenDuration;
+@property (nonatomic, strong) NSDate *firstTextAt;
+@property (nonatomic, strong) NSDate *firstSentenceAt;
+@property (nonatomic, copy) NSString *currentEffort;
+@property (nonatomic, copy) NSString *currentSentText;   // el texto tal como se envió (para la caché)
+@property (nonatomic, assign) BOOL noEffort;             // la API no aceptó output_config.effort
+@property (nonatomic, assign) BOOL noHistoryCache;       // la API no aceptó cache_control en mensajes
+@property (nonatomic, assign) BOOL legacyWebSearch;      // la API no aceptó web_search_20260209
 @end
 
 @implementation ClaudeBridge
@@ -182,6 +196,13 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 + (void)setContinueListening:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:kFollowUpKey];
 }
+
++ (BOOL)beepCue {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kBeepCueKey];
+    return v ? [v boolValue] : YES;
+}
+
++ (void)setBeepCue:(BOOL)on { [[NSUserDefaults standardUserDefaults] setBool:on forKey:kBeepCueKey]; }
 
 + (BOOL)streamingEnabled {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:kStreamingKey];
@@ -374,6 +395,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         }
         NSString *clean = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (clean.length == 0) clean = image ? @"¿Qué ves en esta foto?" : @"Hola";
+        self.listenDuration = 0;  // pregunta escrita: no hubo escucha
         [self askClaude:clean image:image];
     });
 }
@@ -421,7 +443,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             self.pendingImage = imageData;
             [self log:[NSString stringWithFormat:@"Foto recibida en %.1f s: ahora te escucho",
                        [[NSDate date] timeIntervalSinceDate:self.photoWaitStarted]]];
-            [self speak:@"Te escucho" thenListen:YES followUp:NO];
+            [self promptThenListen];
         }
         // El botón de voz no interrumpe la espera: la pregunta se escucha apenas llegue la foto.
         return;
@@ -495,7 +517,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self waitForPhotoThenListen];
             return;
         }
-        [self speak:@"Te escucho" thenListen:YES followUp:NO];
+        [self promptThenListen];
     }];
 }
 
@@ -511,8 +533,94 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         if (!self || !self.waitingPhotoToListen) return;
         self.waitingPhotoToListen = NO;
         [self log:@"La foto no llegó en 9 s: se escucha igual"];
+        [self promptThenListen];
+    }];
+}
+
+#pragma mark Aviso para hablar
+
+/// Avisa que ya puede hablar (un bip corto o "Te escucho") y después escucha.
+- (void)promptThenListen {
+    if (![ClaudeBridge beepCue]) {
+        [self speak:@"Te escucho" thenListen:YES followUp:NO];
+        return;
+    }
+    [self stopTalking];
+    if ([self listenByData]) [self configureAudioSessionForSpeaking];
+    else [self configureAudioSessionForListening];
+    self.listenAfterSpeech = YES;
+    self.followUpAfterSpeech = NO;
+    [self setStatus:@"…"];
+    NSUInteger t = self.speechToken;
+    self.talking = YES;
+    // Pausa inicial: el Bluetooth "despierta" y no se come el bip.
+    NSTimeInterval leadIn = [ClaudeBridge noProfileSwitch] ? 0.15 : 0.35;
+    [self playCueWithLeadIn:leadIn completion:^(BOOL played) {
+        if (t != self.speechToken) return;
+        if (played) { [self speechEnded]; return; }
+        [self log:@"No sonó el bip: se dice \"Te escucho\""];
         [self speak:@"Te escucho" thenListen:YES followUp:NO];
     }];
+}
+
+/// Dos tonos cortos (unos 0,25 s). completion(NO) si no se pudo reproducir.
+- (void)playCueWithLeadIn:(NSTimeInterval)leadIn completion:(void (^)(BOOL played))completion {
+    [self stopCue];
+    double rate = 24000;
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
+    AVAudioFrameCount lead = (AVAudioFrameCount)(leadIn * rate);
+    AVAudioFrameCount tone1 = (AVAudioFrameCount)(0.09 * rate), gap = (AVAudioFrameCount)(0.035 * rate);
+    AVAudioFrameCount tone2 = (AVAudioFrameCount)(0.12 * rate);
+    AVAudioFrameCount total = lead + tone1 + gap + tone2;
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:total];
+    if (!buffer) { completion(NO); return; }
+    buffer.frameLength = total;
+    float *out = buffer.floatChannelData[0];
+    memset(out, 0, total * sizeof(float));
+    void (^tone)(AVAudioFrameCount, AVAudioFrameCount, double) = ^(AVAudioFrameCount start, AVAudioFrameCount length, double hz) {
+        AVAudioFrameCount fade = (AVAudioFrameCount)(0.01 * rate);
+        for (AVAudioFrameCount i = 0; i < length; i++) {
+            double env = MIN(1.0, MIN((double)i / fade, (double)(length - i) / fade));
+            out[start + i] = (float)(0.35 * env * sin(2 * M_PI * hz * i / rate));
+        }
+    };
+    tone(lead, tone1, 880);
+    tone(lead + tone1 + gap, tone2, 1320);
+
+    AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+    AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
+    NSError *error = nil;
+    @try {
+        [engine attachNode:node];
+        [engine connect:node to:engine.mainMixerNode format:format];
+        [engine prepare];
+        if (![engine startAndReturnError:&error]) { completion(NO); return; }
+    } @catch (NSException *e) { completion(NO); return; }
+    self.cueEngine = engine;
+    self.cueNode = node;
+    __block BOOL done = NO;
+    void (^finish)(BOOL) = ^(BOOL played) {
+        if (done) return;
+        done = YES;
+        [self stopCue];
+        completion(played);
+    };
+    [node scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) {
+        dispatch_async(dispatch_get_main_queue(), ^{ if (self.cueEngine == engine) finish(YES); });
+    }];
+    [node play];
+    // Seguro: si el aviso de "terminó" no llega, seguir igual.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((leadIn + 1.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.cueEngine == engine) finish(YES);
+    });
+}
+
+- (void)stopCue {
+    if (!self.cueEngine) return;
+    [self.cueNode stop];
+    [self.cueEngine stop];
+    self.cueNode = nil;
+    self.cueEngine = nil;
 }
 
 - (void)cancelPhotoWait {
@@ -764,6 +872,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 /// Reconocimiento de voz y temporizadores, igual para el micrófono y para la voz por datos.
 - (void)runRecognition:(SFSpeechAudioBufferRecognitionRequest *)req followUp:(BOOL)followUp {
     self.listening = YES;
+    self.listenStartedAt = [NSDate date];
     [self setStatus:followUp ? @"¿Algo más? Te escucho…" : @"Escuchando…"];
 
     __weak typeof(self) weakSelf = self;
@@ -813,6 +922,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)finishListening {
     if (!self.listening) return;
+    self.listenDuration = self.listenStartedAt ? [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] : 0;
     BOOL followUp = self.isFollowUp;
     [self cancelListening];
 
@@ -908,9 +1018,15 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     return [f stringFromDate:[NSDate date]];
 }
 
+/// Búsqueda web con filtrado de resultados (más precisa) en los modelos que la tienen.
+- (NSString *)webSearchType {
+    if (self.legacyWebSearch || [[ClaudeBridge model] hasPrefix:@"claude-haiku"]) return @"web_search_20250305";
+    return @"web_search_20260209";
+}
+
 - (NSArray *)tools {
     NSMutableArray *tools = [NSMutableArray arrayWithObject:
-        @{ @"type": @"web_search_20250305",
+        @{ @"type": [self webSearchType],
            @"name": @"web_search",
            @"max_uses": @3,
            @"user_location": @{ @"type": @"approximate",
@@ -935,6 +1051,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self.answerText setString:@""];
     [self.pendingSpeech setString:@""];
     self.questionSentAt = [NSDate date];
+    self.firstTextAt = nil;
+    self.firstSentenceAt = nil;
+    // Razonamiento: bajo en preguntas normales (responde antes), medio con foto (mira con más cuidado).
+    self.currentEffort = image ? @"medium" : @"low";
     // Si no va foto, decirlo explícitamente para que el modelo no describa fotos anteriores.
     NSString *sentQuestion = image ? question
         : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, pídeme que haga el gesto de foto.]"];
@@ -948,12 +1068,70 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                                             @"media_type": [self mediaTypeForImage:image],
                                             @"data": [image base64EncodedStringWithOptions:0] } }];
     }
-    [content addObject:@{ @"type": @"text", @"text": [NSString stringWithFormat:@"[%@]\n%@", [self nowText], sentQuestion] }];
+    NSString *sentText = [NSString stringWithFormat:@"[%@]\n%@", [self nowText], sentQuestion];
+    self.currentSentText = sentText;
+    [content addObject:@{ @"type": @"text", @"text": sentText }];
 
     NSMutableArray *messages = [NSMutableArray arrayWithArray:self.history];
     [messages addObject:@{ @"role": @"user", @"content": content }];
 
     [self sendMessages:messages question:question image:image round:0 attempt:0 token:token];
+}
+
+/// Marca el último mensaje para la caché: la próxima pregunta (o la siguiente vuelta de
+/// herramientas) reutiliza todo lo anterior y responde antes.
+- (NSArray *)messagesWithCacheBreakpoint:(NSArray *)messages {
+    NSDictionary *last = messages.lastObject;
+    if (![last isKindOfClass:[NSDictionary class]]) return messages;
+    id content = last[@"content"];
+    NSMutableArray *blocks = nil;
+    if ([content isKindOfClass:[NSString class]]) blocks = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": content }];
+    else if ([content isKindOfClass:[NSArray class]] && [content count]) blocks = [content mutableCopy];
+    if (!blocks || ![blocks.lastObject isKindOfClass:[NSDictionary class]]) return messages;
+    NSMutableDictionary *block = [blocks.lastObject mutableCopy];
+    block[@"cache_control"] = @{ @"type": @"ephemeral" };
+    blocks[blocks.count - 1] = block;
+    NSMutableDictionary *message = [last mutableCopy];
+    message[@"content"] = blocks;
+    NSMutableArray *copy = [messages mutableCopy];
+    copy[copy.count - 1] = message;
+    return copy;
+}
+
+/// Si la API rechaza (400) algo nuevo (razonamiento, caché, búsqueda nueva), se apaga eso y se
+/// reintenta. Devuelve YES si cambió algo.
+- (BOOL)recoverFromBadRequest:(NSDictionary *)json {
+    NSDictionary *err = [json[@"error"] isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
+    NSString *msg = [err[@"message"] isKindOfClass:[NSString class]] ? [err[@"message"] lowercaseString] : @"";
+    if (!msg.length) return NO;
+    if (!self.noEffort && ([msg containsString:@"effort"] || [msg containsString:@"output_config"])) {
+        self.noEffort = YES;
+        [self log:@"La API no aceptó el nivel de razonamiento: se usa el normal"];
+        return YES;
+    }
+    if (!self.legacyWebSearch && [msg containsString:@"web_search"]) {
+        self.legacyWebSearch = YES;
+        [self log:@"La API no aceptó la búsqueda web nueva: se usa la anterior"];
+        return YES;
+    }
+    if (!self.noHistoryCache && [msg containsString:@"cache_control"]) {
+        self.noHistoryCache = YES;
+        [self log:@"La API no aceptó la caché de la conversación: se desactiva"];
+        return YES;
+    }
+    return NO;
+}
+
+/// Tokens de cada vuelta: muestra si la caché está funcionando.
+- (void)logUsage:(NSDictionary *)usage round:(NSInteger)round {
+    if (![usage isKindOfClass:[NSDictionary class]]) return;
+    NSInteger input = [usage[@"input_tokens"] integerValue];
+    NSInteger read = [usage[@"cache_read_input_tokens"] integerValue];
+    NSInteger written = [usage[@"cache_creation_input_tokens"] integerValue];
+    NSInteger output = [usage[@"output_tokens"] integerValue];
+    [self log:[NSString stringWithFormat:@"Vuelta %ld: entrada %ld tokens (caché leída %ld, guardada %ld), salida %ld, razonamiento %@",
+               (long)round + 1, (long)(input + read + written), (long)read, (long)written, (long)output,
+               self.noEffort ? @"normal" : (self.currentEffort ?: @"normal")]];
 }
 
 - (BOOL)isRetryable:(NSInteger)code error:(NSError *)error {
@@ -975,8 +1153,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                                     @"max_tokens": @1500,
                                     @"system": system,
                                     @"tools": [self tools],
-                                    @"messages": messages } mutableCopy];
+                                    @"messages": self.noHistoryCache ? messages : [self messagesWithCacheBreakpoint:messages] } mutableCopy];
     if (stream) body[@"stream"] = @YES;
+    if (!self.noEffort && self.currentEffort) body[@"output_config"] = @{ @"effort": self.currentEffort };
     NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     if (!bodyData) return nil;
 
@@ -1032,6 +1211,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     stream.textHandler = ^(NSString *delta) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || token != self.requestToken) return;
+        if (!self.firstTextAt) self.firstTextAt = [NSDate date];
         [self.answerText appendString:delta];
         if (!self.silentAnswer) {
             [self.pendingSpeech appendString:delta];
@@ -1043,6 +1223,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         if (!self || token != self.requestToken) return;
         if (self.activeStream == stream) self.activeStream = nil;
         if (message) {
+            [self logUsage:message[@"usage"] round:round];
             NSArray *blocks = [message[@"content"] isKindOfClass:[NSArray class]] ? message[@"content"] : @[];
             NSString *stop = [message[@"stop_reason"] isKindOfClass:[NSString class]] ? message[@"stop_reason"] : @"";
             [self handleBlocks:blocks stop:stop messages:messages question:question image:image round:round
@@ -1070,6 +1251,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         self.thinking = NO;
         [self speakReadySentences:YES];
         [self failWith:@"Se cortó la conexión. Pregúntame de nuevo si quieres el resto."];
+        return;
+    }
+    if (status == 400 && [self recoverFromBadRequest:body]) {
+        [self sendMessages:messages question:question image:image round:round attempt:attempt token:token];
         return;
     }
     if (streamError && !sseErrorEvent) {
@@ -1126,11 +1311,16 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                 return;
             }
             NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            if (code == 400 && [json isKindOfClass:[NSDictionary class]] && [self recoverFromBadRequest:json]) {
+                [self sendMessages:messages question:question image:image round:round attempt:attempt token:token];
+                return;
+            }
             if (code != 200 || ![json isKindOfClass:[NSDictionary class]]) {
                 self.thinking = NO;
                 [self handleAPIError:code json:json];
                 return;
             }
+            [self logUsage:json[@"usage"] round:round];
             NSArray *blocks = [json[@"content"] isKindOfClass:[NSArray class]] ? json[@"content"] : @[];
             NSString *stop = [json[@"stop_reason"] isKindOfClass:[NSString class]] ? json[@"stop_reason"] : @"";
             [self handleBlocks:blocks stop:stop messages:messages question:question image:image round:round
@@ -1190,15 +1380,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (clean.length == 0) clean = @"Listo.";
     [self recordAnswer:clean question:question image:image];
     NSLog(@"[ClaudeBridge] respuesta: %@", clean);
+    [self logTimings];
 
     if (self.silentAnswer) {
         self.silentAnswer = NO;
         [self finishWithStatus:@""];
     } else if (self.streamingSpeech) {
-        if (self.questionSentAt) {
-            [self log:[NSString stringWithFormat:@"Respuesta completa en %.1f s (%lu frases)",
-                       -[self.questionSentAt timeIntervalSinceNow], (unsigned long)self.streamSentences]];
-        }
         self.followUpAfterSpeech = [ClaudeBridge continueListening];
         [self setStatus:@"Hablando…"];
         [self closeStreamSpeech];
@@ -1207,9 +1394,23 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
 }
 
+/// Una línea con el tiempo de cada etapa, para saber dónde se va el tiempo.
+- (void)logTimings {
+    if (!self.questionSentAt) return;
+    NSDate *sent = self.questionSentAt;
+    NSString *(^since)(NSDate *) = ^NSString *(NSDate *d) {
+        return d ? [NSString stringWithFormat:@"%.1f s", [d timeIntervalSinceDate:sent]] : @"—";
+    };
+    [self log:[NSString stringWithFormat:@"Tiempos: escuchar %.1f s (incluye %.1f s de silencio final) · primer texto de Claude %@ · primera frase %@ · respuesta completa %@ (%lu frases)",
+               self.listenDuration, kSilenceAfterTalk, since(self.firstTextAt), since(self.firstSentenceAt),
+               since([NSDate date]), (unsigned long)self.streamSentences]];
+}
+
 /// Guarda la pregunta y la respuesta en el contexto de la conversación y en el historial.
 - (void)recordAnswer:(NSString *)answer question:(NSString *)question image:(NSData *)image {
-    NSString *historyQuestion = image ? [NSString stringWithFormat:@"%@ (con una foto de los lentes)", question] : question;
+    // Sin foto, se guarda el texto tal como se envió: así la próxima pregunta reutiliza la caché.
+    id historyQuestion = image ? [NSString stringWithFormat:@"%@ (con una foto de los lentes)", question]
+        : (self.currentSentText ? @[ @{ @"type": @"text", @"text": self.currentSentText } ] : question);
     NSString *historyAnswer = answer;
     if (self.actionsThisTurn.count) {
         historyAnswer = [NSString stringWithFormat:@"%@ [Acciones realizadas: %@]", answer, [self.actionsThisTurn componentsJoinedByString:@"; "]];
@@ -1219,6 +1420,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     while (self.history.count > kMaxHistory) [self.history removeObjectsInRange:NSMakeRange(0, 2)];
 
     [self addEntryQuestion:question answer:answer image:image actions:self.actionsThisTurn];
+    self.currentSentText = nil;
     self.currentQuestion = nil;
     self.currentImage = nil;
 }
@@ -1424,6 +1626,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 /// Calla la voz (optimizada y normal) sin tocar la pregunta en curso.
 - (void)haltVoice {
     self.speechToken++;
+    [self stopCue];
     self.talking = NO;
     [self.speechWatchdog invalidate]; self.speechWatchdog = nil;
     [[LensSpeechPlayer shared] stop];
@@ -1465,9 +1668,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
     [self.plainQueue removeAllObjects];
     self.talking = YES;
     [self setStatus:@"Hablando…"];
-    if (self.questionSentAt) {
-        [self log:[NSString stringWithFormat:@"Primera frase lista en %.1f s", -[self.questionSentAt timeIntervalSinceNow]]];
-    }
+    self.firstSentenceAt = [NSDate date];
     // Pausa inicial: da tiempo a que el Bluetooth cambie de perfil sin cortar la primera palabra.
     self.streamLeadIn = [ClaudeBridge noProfileSwitch] ? 0.12 : 0.35;
     if (self.streamPlainVoice) return;

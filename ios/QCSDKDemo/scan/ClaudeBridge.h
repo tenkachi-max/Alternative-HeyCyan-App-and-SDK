@@ -77,6 +77,9 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 /// Dice una frase de prueba con la voz actual.
 - (void)previewVoice;
 + (void)setContinueListening:(BOOL)on;
+/// Avisar con un bip corto (en vez de decir "Te escucho") que ya puede hablar. Por defecto sí.
++ (BOOL)beepCue;
++ (void)setBeepCue:(BOOL)on;
 /// Empezar a hablar apenas Claude escribe la primera frase (streaming). Por defecto sí.
 /// Si el streaming falla, la app vuelve sola al modo normal hasta que se reinicie.
 + (BOOL)streamingEnabled;

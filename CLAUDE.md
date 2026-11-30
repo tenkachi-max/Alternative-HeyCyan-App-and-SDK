@@ -175,11 +175,22 @@ están en Objective-C.
 
 - `POST /v1/messages`, `anthropic-version: 2023-06-01`. Modelo por defecto `claude-sonnet-5-5`;
   también `claude-haiku-5-5`, `claude-opus-5-5` y `claude-fable-5-2`.
-- Herramienta de servidor `web_search_20250305` más las herramientas propias de `ClaudeTools`.
+- Herramienta de servidor `web_search_20260209` (filtra resultados; `web_search_20250305` con Haiku
+  o si la API la rechaza) más las herramientas propias de `ClaudeTools`.
+- `output_config.effort`: `low` en preguntas sin foto y `medium` con foto (responde antes).
+- Caché: el bloque fijo del system más un `cache_control` en el último mensaje
+  (`messagesWithCacheBreakpoint:`). Para que la caché sirva entre preguntas, el historial guarda
+  el texto del usuario **tal como se envió** (con la fecha) cuando no hay foto.
+- Si la API rechaza (400) el effort, la búsqueda nueva o el `cache_control` en mensajes,
+  `recoverFromBadRequest:` apaga eso y reintenta (queda anotado en el registro).
+- El registro anota por vuelta los tokens y la caché ("Vuelta N: entrada … (caché leída …)") y
+  por pregunta los tiempos ("Tiempos: escuchar … · primer texto … · primera frase …").
   El bucle maneja `tool_use` y `pause_turn` (máximo 8 vueltas) y reintenta errores 429, 5xx, 529
   y fallas de red.
 - El system prompt es fijo y va con `cache_control`. La fecha y hora van al inicio de cada
   mensaje del usuario para no romper la caché.
+- Aviso para hablar: un bip de dos tonos (`promptThenListen`, ajuste "Bip para hablar") en vez de
+  decir "Te escucho" (más rápido).
 - Las respuestas se leen en voz alta: texto plano, sin markdown ni URLs (`cleanForSpeech`).
 - Antes de usar una API o un modelo que no esté aquí, revisa la documentación actual
   (https://docs.claude.com).

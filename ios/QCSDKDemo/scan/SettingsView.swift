@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var model = ClaudeBridge.model()
     @State private var followUp = ClaudeBridge.continueListening()
     @State private var streaming = ClaudeBridge.streamingEnabled()
+    @State private var beepCue = ClaudeBridge.beepCue()
     @State private var hasKey = ClaudeBridge.apiKey() != nil
 
     private let models: [(String, String, String)] = [
@@ -78,6 +79,9 @@ struct SettingsView: View {
                     Toggle(isOn: $streaming) { rowLabel("text.bubble.fill", "Hablar mientras escribe") }
                         .tint(Theme.accent)
                         .onChange(of: streaming) { ClaudeBridge.setStreamingEnabled($0) }
+                    Toggle(isOn: $beepCue) { rowLabel("bell.fill", "Bip para hablar (en vez de \"Te escucho\")") }
+                        .tint(Theme.accent)
+                        .onChange(of: beepCue) { ClaudeBridge.setBeepCue($0) }
                     NavigationLink(destination: MemoryView()) {
                         row("brain.head.profile", "Memoria", detail: "\(ClaudeMemory.shared().items.count)")
                     }
