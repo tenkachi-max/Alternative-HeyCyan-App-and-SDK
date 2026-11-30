@@ -235,7 +235,7 @@ están en Objective-C.
    - Pantalla en Ajustes para ver y borrar.
    - Si se inyectan memorias en el prompt, ponerlas en un bloque de `system` **después** del
      bloque en caché.
-4. ~~**"¿Dónde dejé mis lentes?"**~~ Hecha (falta que el usuario la pruebe): `GlassesLocator`
+4. ~~**"¿Dónde dejé mis lentes?"**~~ Hecha y probada por el usuario: `GlassesLocator`
    (al pasar de conectado a otro estado que no sea "sin vincular", pide la ubicación 15 s; si no
    llega usa la última conocida de menos de 1 h; guarda en `NSUserDefaults` `GlassesLastSeen` con
    dirección por geocodificación inversa). Tarjeta con mapa en Dispositivos (solo con los lentes
