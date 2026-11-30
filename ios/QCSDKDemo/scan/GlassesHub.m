@@ -38,6 +38,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 - (void)photoChunkArrived;
 - (NSString *)transferSummary;
 - (BOOL)isCompleteJPEG:(NSData *)data;
+- (void)requestThumbnail:(NSInteger)index;
 @end
 
 @implementation GlassesHub
@@ -242,32 +243,17 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         [[ClaudeBridge shared] photoIncoming];
 
         NSInteger index = [report[@"index"] respondsToSelector:@selector(integerValue)] ? [report[@"index"] integerValue] : 0;
-        if (index != 1 && !self.thumbnailInFlight) {
-            // Foto del gesto de los lentes: el SDK no la descarga solo, se la pedimos (una sola vez).
-            self.thumbnailInFlight = YES;
-            // Si el SDK nunca contesta, no quedar bloqueados: las siguientes fotos no se pedirían.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (self.thumbnailInFlight && [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady] >= 14.5) {
-                    self.thumbnailInFlight = NO;
-                    [self addLog:@"La miniatura no respondió en 15 s"];
-                }
-            });
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [QCSDKCmdCreator getThumbnail:index success:^(NSData *data, NSInteger w, NSInteger h) {
-                    self.thumbnailInFlight = NO;
-                    NSData *jpeg = [self jpegFrom:data];
-                    const uint8_t *e = jpeg.length > 2 ? (const uint8_t *)jpeg.bytes + jpeg.length - 2 : NULL;
-                    BOOL complete = e && e[0] == 0xFF && e[1] == 0xD9;
-                    [self addLog:[NSString stringWithFormat:@"Miniatura recibida %ldx%ld (%lu bytes)%@", (long)w, (long)h,
-                                  (unsigned long)jpeg.length, complete ? @"" : @" INCOMPLETA"]];
-                    if (jpeg.length && complete) {
-                        self.lastImageAt = [NSDate date];
-                        [[ClaudeBridge shared] handleGlassesImage:jpeg];
-                    }
-                } fail:^{
-                    self.thumbnailInFlight = NO;
-                    [self addLog:@"No se pudo descargar la miniatura"];
-                }];
+        if (index != 1) {
+            // Foto del gesto de los lentes: el SDK la transfiere solo (unos 30 trozos en 5-6 s).
+            // Pedirla además con getThumbnail mientras llega abre una segunda transferencia y la
+            // foto llega mezclada (franjas, partes repetidas). Solo se pide si no empezó a llegar.
+            NSDate *ready = self.lastPhotoReady;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (self.lastPhotoReady != ready || self.thumbnailInFlight) return;  // llegó otro aviso o ya se pidió
+                BOOL arrived = self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:ready] > -0.5;
+                if (arrived || self.photoChunks > 0) return;  // ya viene en camino: no interrumpir
+                [self addLog:@"La foto del gesto no empezó a llegar: se pide la miniatura"];
+                [self requestThumbnail:index];
             });
         }
         // Respaldo: si la foto no llega, pedir una nueva, pero nunca mientras otra se está transfiriendo
@@ -278,6 +264,38 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         return @"FOTO LISTA";
     }
     return @"";
+}
+
+/// Pide la miniatura de una foto del gesto (una sola a la vez).
+- (void)requestThumbnail:(NSInteger)index {
+    if (self.thumbnailInFlight) return;
+    self.thumbnailInFlight = YES;
+    NSDate *requestedAt = [NSDate date];
+    // Si el SDK nunca contesta, no quedar bloqueados: las siguientes fotos no se pedirían.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.thumbnailInFlight && [[NSDate date] timeIntervalSinceDate:requestedAt] >= 14.5) {
+            self.thumbnailInFlight = NO;
+            [self addLog:@"La miniatura no respondió en 15 s"];
+        }
+    });
+    [QCSDKCmdCreator getThumbnail:index success:^(NSData *data, NSInteger w, NSInteger h) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.thumbnailInFlight = NO;
+            NSData *jpeg = [self jpegFrom:data];
+            BOOL complete = [self isCompleteJPEG:jpeg];
+            [self addLog:[NSString stringWithFormat:@"Miniatura recibida %ldx%ld (%lu bytes)%@", (long)w, (long)h,
+                          (unsigned long)jpeg.length, complete ? @"" : @" INCOMPLETA"]];
+            if (jpeg.length && complete) {
+                self.lastImageAt = [NSDate date];
+                [[ClaudeBridge shared] handleGlassesImage:jpeg];
+            }
+        });
+    } fail:^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.thumbnailInFlight = NO;
+            [self addLog:@"No se pudo descargar la miniatura"];
+        });
+    }];
 }
 
 - (void)claimDelegates {

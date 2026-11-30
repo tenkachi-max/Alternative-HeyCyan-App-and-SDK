@@ -90,14 +90,18 @@ están en Objective-C.
 
 - Los reportes llegan como `QCDataUpdateReportNotification`, con un diccionario que trae `type`:
   1 = contadores de fotos/videos; 2 = foto de IA lista (`index` 1 si la pidió la app, 2 si fue
-  el gesto; si es el gesto hay que pedirla con `getThumbnail:index`); **3 = botón de IA/voz** (el
-  SDK lo ignora y lo maneja la app); 5 = batería; 0x71/0x72 = trozos de imagen.
+  el gesto); **3 = botón de IA/voz** (el SDK lo ignora y lo maneja la app); 5 = batería;
+  0x71/0x72 = trozos de imagen.
+- La foto del gesto (`index` 2) **también llega sola** por `didReceiveAIChatImageData` (~30
+  trozos en 5-6 s). Antes se pedía además con `getThumbnail:index` (que devolvía "2x2, 0 bytes")
+  y la foto llegaba mezclada: franjas y partes repetidas. Ahora `getThumbnail` solo se usa si a
+  los 3 s no llegó ningún trozo.
 - La foto por Bluetooth llega como **JPEG de 512×384**. Hay que validar que empiece con FFD8 y
   termine con FFD9: si se piden dos transferencias a la vez, llega con franjas.
-- Fotos que no llegan (pasaba en la mayoría de los intentos): `GlassesHub` cuenta los trozos
-  0x71/0x72 y el registro anota "N trozos en X s; micrófono de …". El respaldo solo pide otra
-  foto si la transferencia está detenida (nunca a mitad de una). Sospecha sin confirmar: el
-  perfil de llamada (HFP) del micrófono de los lentes le quita ancho de banda a la transferencia.
+- `GlassesHub` cuenta los trozos 0x71/0x72 y el registro anota "N trozos en X s; micrófono de …".
+  El respaldo solo pide otra foto si la transferencia está detenida (nunca a mitad de una).
+- Confirmado por el usuario: con el micrófono de los lentes (perfil de llamada, HFP) las fotos
+  tardan bastante más en llegar; con el micrófono del iPhone llegan casi al instante.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
