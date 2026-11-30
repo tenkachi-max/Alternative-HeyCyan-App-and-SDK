@@ -79,7 +79,7 @@ están en Objective-C.
 | `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
-| `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → IA → Memoria. |
+| `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
@@ -175,7 +175,7 @@ están en Objective-C.
   Mientras se espera la foto del gesto, el botón se ignora (el usuario suele apretarlo justo después).
   **Ojo:** con la doble pulsación de captura, los lentes mandan solos un "botón de voz" (tipo 3)
   justo al terminar de enviar la foto. Se ignora todo botón de voz que llegue menos de 4 s después
-  de recibir una foto (`lastImageAt`); si no, cortaba la conversación de la foto.
+  de recibir una foto (`lastImageAt`); si no, cortaba la conversación de la foto. Probado: funciona.
 - Ajustes del asistente están en **Ajustes → Asistente** (no "IA"): Memoria, Bip para hablar, etc.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
@@ -222,8 +222,8 @@ están en Objective-C.
      streaming y sigue así hasta reiniciar la app. Si ya se estaba diciendo, termina con un aviso
      y guarda la respuesta parcial.
    - Interrumpir mientras habla (botón, foto nueva, "Detener") también cancela la llamada.
-   - Ajuste "Hablar mientras escribe" (Ajustes → IA) para apagarlo. El registro anota "Primera
-     frase lista en X s".
+   - Ajuste "Hablar mientras escribe" (Ajustes → Asistente) para apagarlo. El registro anota los
+     tiempos de cada etapa ("Tiempos: …").
 2. ~~**Voz en la nube** (ElevenLabs u OpenAI TTS).~~ Descartada por el usuario: se quedó con la
    voz del iPhone. No retomarla salvo que lo pida.
 3. ~~**Memoria personal.**~~ Hecha y probada. Regla del prompt: "recuerda que…" va SIEMPRE a
