@@ -46,6 +46,13 @@ jobs:
         if: steps.llama-cache.outputs.cache-hit != 'true'
         run: ios/scripts/build_llama_xcframework.sh
 
+      - name: Anotar la versión (se ve en Ajustes → Instalación)
+        run: |
+          COMMIT=$(git rev-parse --short=7 HEAD)
+          FECHA=$(TZ=America/Santiago date '+%d-%m %H:%M')
+          printf 'enum BuildInfo {\n    static let commit = "%s"\n    static let date = "%s"\n}\n' "$COMMIT" "$FECHA" > ios/QCSDKDemo/scan/BuildInfo.swift
+          cat ios/QCSDKDemo/scan/BuildInfo.swift
+
       - name: Compilar la app para iPhone (sin firma)
         run: >-
           xcodebuild

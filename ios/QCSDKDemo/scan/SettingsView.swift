@@ -121,6 +121,7 @@ struct SettingsView: View {
 
                 Section(header: Text("Instalación"),
                         footer: Text("Con la cuenta gratuita de Apple la app funciona 7 días. Antes de que venza, reinstala el último .ipa con Sideloadly: tus datos se conservan.")) {
+                    row("number", "Versión de la app", detail: "\(BuildInfo.commit) · \(BuildInfo.date)")
                     row("calendar.badge.clock", "Vence", detail: expiry.expirationText)
                     row("hourglass", "Tiempo restante", detail: expiry.remainingText, detailColor: expiry.shouldWarn ? .orange : Theme.textSecondary)
                     Toggle(isOn: $expiry.notificationsEnabled) { rowLabel("bell.badge", "Avisarme antes de que venza") }

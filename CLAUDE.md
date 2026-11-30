@@ -60,6 +60,9 @@ la IA de HeyCyan. Está escrita en español de Chile.
 3. `bash ios/scripts/wait_build.sh` espera esa compilación y, si falla, muestra los errores.
 4. Al terminar, dale al usuario el enlace de la compilación: Artifacts → QCSDKDemo-ipa → lo
    descomprime y lo instala con Sideloadly encima de la versión anterior.
+   Ajustes → Instalación → "Versión de la app" muestra el commit y la fecha (el flujo reescribe
+   `scan/BuildInfo.swift`). Dale al usuario el código de 7 letras para que confirme que instaló la
+   versión correcta: ya pasó que instaló un `.ipa` viejo (las descargas se llaman igual).
 
 Los mensajes de commit van en español y describen qué cambia para el usuario.
 
