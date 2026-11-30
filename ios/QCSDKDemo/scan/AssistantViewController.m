@@ -186,7 +186,7 @@ static NSString *FormatDate(NSDate *date) {
     self.statusLabel.text = note.userInfo[@"status"];
 }
 
-- (void)askTapped { [[ClaudeBridge shared] askWithoutImage]; }
+- (void)askTapped { [[ClaudeBridge shared] askByVoice]; }
 
 - (void)newConversation {
     [[ClaudeBridge shared] resetConversation];

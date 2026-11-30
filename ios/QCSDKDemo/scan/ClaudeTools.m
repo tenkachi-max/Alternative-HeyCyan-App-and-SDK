@@ -606,8 +606,12 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if ([mode isEqualToString:@"auto"]) flag = @"d";
     else if ([mode isEqualToString:@"transporte"]) flag = @"r";
 
-    NSString *encoded = [destination stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://maps.apple.com/?daddr=%@&dirflg=%@", encoded, flag]];
+    // Sin & = + ni # sin codificar: un destino como "Av. Grecia & Macul" rompía la dirección.
+    NSMutableCharacterSet *allowed = [[NSCharacterSet URLQueryAllowedCharacterSet] mutableCopy];
+    [allowed removeCharactersInString:@"&=+#?"];
+    NSString *encoded = [destination stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+    NSURL *url = encoded ? [NSURL URLWithString:[NSString stringWithFormat:@"https://maps.apple.com/?daddr=%@&dirflg=%@", encoded, flag]] : nil;
+    if (!url) { done(@"No se pudo armar la ruta hacia ese destino.", YES); return; }
 
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([self inBackground]) {

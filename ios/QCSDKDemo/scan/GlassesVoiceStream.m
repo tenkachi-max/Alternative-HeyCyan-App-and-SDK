@@ -18,7 +18,8 @@ static const NSTimeInterval kGiveUpAfter       = 3.5;  // sin audio este tiempo:
 /// Todo lo demás se le pasa igual al SDK.
 @interface VoiceStreamDelegateProxy : NSProxy <CBPeripheralDelegate>
 @property (nonatomic, strong, nullable) id target;
-@property (nonatomic, copy, nullable) void (^onValue)(NSData *value);
+// atomic: se lee en el hilo de Bluetooth y se cambia en el principal.
+@property (atomic, copy, nullable) void (^onValue)(NSData *value);
 - (instancetype)initWithTarget:(nullable id)target;
 @end
 
@@ -49,9 +50,10 @@ static const NSTimeInterval kGiveUpAfter       = 3.5;  // sin audio este tiempo:
 
 - (void)peripheral:(CBPeripheral *)peripheral didUpdateValueForCharacteristic:(CBCharacteristic *)characteristic error:(NSError *)error {
     NSData *value = characteristic.value;
-    if (!error && value.length >= 6 && self.onValue) {
+    void (^onValue)(NSData *) = self.onValue;
+    if (!error && value.length >= 6 && onValue) {
         const uint8_t *b = value.bytes;
-        if (b[0] == 0xBC && b[1] == 0x59) self.onValue(value);
+        if (b[0] == 0xBC && b[1] == 0x59) onValue(value);
     }
     if ([self.target respondsToSelector:_cmd]) [self.target peripheral:peripheral didUpdateValueForCharacteristic:characteristic error:error];
 }

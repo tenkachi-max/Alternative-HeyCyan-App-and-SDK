@@ -51,8 +51,13 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 - (void)photoIncoming;
 /// Pregunta escrita (o con foto HD). Si speak es NO, la respuesta solo aparece en el chat.
 - (void)askText:(NSString *)text image:(nullable NSData *)image speak:(BOOL)speak NS_SWIFT_NAME(ask(text:image:speak:));
-/// Pregunta solo por voz, sin foto.
+/// Botón de voz de los lentes (o "Hey Cyan"): si el asistente está activo termina la
+/// conversación; si está libre, empieza una nueva.
 - (void)askWithoutImage;
+/// Botón "Preguntar" de la app: corta lo que esté haciendo y empieza a escuchar.
+- (void)askByVoice;
+/// Pregunta por voz sobre una foto que ya está en el iPhone (por ejemplo, la Foto HD).
+- (void)askByVoiceWithImage:(NSData *)image NS_SWIFT_NAME(askByVoice(image:));
 /// Borra el contexto de la conversación (no el historial guardado).
 - (void)resetConversation;
 /// Detiene lo que esté haciendo (escuchar o hablar).

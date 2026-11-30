@@ -153,7 +153,7 @@ struct DevicesView: View {
             SectionHeader(title: "Asistente")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ActionTile(icon: "mic.fill", title: "Preguntar", subtitle: "Solo con la voz", gradient: true) {
-                    ClaudeBridge.shared().askWithoutImage()
+                    ClaudeBridge.shared().askByVoice()
                 }
                 ActionTile(icon: "camera.viewfinder", title: "Mirar y preguntar", subtitle: "Foto rápida", gradient: true) {
                     guard glasses.connected else { showScan = true; return }

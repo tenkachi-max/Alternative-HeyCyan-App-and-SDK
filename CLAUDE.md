@@ -186,6 +186,16 @@ están en Objective-C.
   **Ojo:** con la doble pulsación de captura, los lentes mandan solos un "botón de voz" (tipo 3)
   justo al terminar de enviar la foto. Se ignora todo botón de voz que llegue menos de 4 s después
   de recibir una foto (`lastImageAt`); si no, cortaba la conversación de la foto. Probado: funciona.
+- Botones de la app: "Preguntar" (Dispositivos) y el micrófono del chat usan `askByVoice` (corta lo
+  que esté haciendo y escucha; sin los filtros del botón de los lentes). Una pregunta escrita
+  (`askText`) ya no se rechaza si está pensando: corta lo anterior. La Foto HD por voz usa
+  `askByVoiceWithImage:`. `stop` (botón Detener) corta todo.
+- `cancelEverything` es el único lugar que corta escuchar/foto/pensar/hablar. `flowToken` cambia al
+  empezar o terminar una conversación e invalida los pasos retrasados (escuchar de nuevo,
+  reintentos del micrófono, permisos). `stopCue` siempre llama al aviso pendiente del bip con NO
+  (antes, cortar el bip de "conversación terminada" dejaba el botón de voz ignorado para siempre).
+- Seguros de tiempo: herramienta 25 s, voz trabada (`speak:` y `closeStreamSpeech`). Un error 400
+  no recuperable borra el contexto (si no, todas las preguntas siguientes fallaban igual).
 - Ajustes del asistente están en **Ajustes → Asistente** (no "IA"): Memoria, Bip para hablar, etc.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de

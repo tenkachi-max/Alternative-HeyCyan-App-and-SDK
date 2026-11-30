@@ -245,7 +245,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         // Algunos lentes mandan también el "soltar" (valor 0): solo reaccionamos a la activación.
         id value = report[@"value"] ?: report[@"state"] ?: report[@"status"];
         if (value && [value respondsToSelector:@selector(integerValue)] && [value integerValue] == 0) return @"botón de IA (fin)";
-        if (self.lastVoiceTrigger && [[NSDate date] timeIntervalSinceDate:self.lastVoiceTrigger] < 2.5) return @"botón de IA (repetido)";
+        // Solo se filtran avisos duplicados casi simultáneos: con 2,5 s, apretar para terminar y de
+        // nuevo para empezar otra conversación se ignoraba.
+        if (self.lastVoiceTrigger && [[NSDate date] timeIntervalSinceDate:self.lastVoiceTrigger] < 1.0) return @"botón de IA (repetido)";
         self.lastVoiceTrigger = [NSDate date];
         dispatch_async(dispatch_get_main_queue(), ^{ [[ClaudeBridge shared] askWithoutImage]; });
         return @"BOTÓN DE VOZ";

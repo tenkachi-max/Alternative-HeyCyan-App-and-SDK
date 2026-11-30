@@ -92,8 +92,11 @@ final class LiveTranslator: NSObject, ObservableObject, AVSpeechSynthesizerDeleg
     }
 
     func stop() {
+        // Al cerrar la pantalla sin haber empezado, no tocar el audio: el asistente podría estar hablando.
+        let wasActive = running || speaking
         running = false
         stopListening()
+        guard wasActive else { return }
         synth.stopSpeaking(at: .immediate)
         LensSpeechPlayer.shared().stop()
         speaking = false

@@ -158,7 +158,8 @@ final class AssistantModel: ObservableObject {
         for (i, e) in raw.enumerated() {
             let date = (e["fecha"] as? Date) ?? Date()
             let image = e["imagen"] as? String
-            let id = image ?? "\(date.timeIntervalSince1970)-\(i)"
+            // Id estable: si cambiara al llegar una respuesta nueva, el chat redibujaría todo.
+            let id = (e["id"] as? String) ?? image ?? "\(date.timeIntervalSince1970)-\(raw.count - i)"
             list.append(ChatEntry(id: id, date: date,
                                   question: (e["pregunta"] as? String) ?? "",
                                   answer: (e["respuesta"] as? String) ?? "",

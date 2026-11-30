@@ -222,7 +222,7 @@
     }
 }
 
-- (void)askTapped     { [[ClaudeBridge shared] askWithoutImage]; }
+- (void)askTapped     { [[ClaudeBridge shared] askByVoice]; }
 - (void)stopTapped    { [[ClaudeBridge shared] stop]; }
 
 - (void)photoTapped {

@@ -470,7 +470,7 @@ struct ImportSheet: View {
         WiFiImporter.waitForInternet { _ in
             sending = false
             if byVoice {
-                ClaudeBridge.shared().handleGlassesImage(prepared)
+                ClaudeBridge.shared().askByVoice(image: prepared)
             } else {
                 assistant.ask(text, image: prepared, speak: true)
             }

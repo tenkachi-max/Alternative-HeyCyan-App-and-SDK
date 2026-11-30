@@ -171,7 +171,7 @@ struct ChatView: View {
                 if text.trimmingCharacters(in: .whitespaces).isEmpty && attachedImage == nil {
                     Button {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        if assistant.busy { ClaudeBridge.shared().stop() } else { ClaudeBridge.shared().askWithoutImage() }
+                        if assistant.busy { ClaudeBridge.shared().stop() } else { ClaudeBridge.shared().askByVoice() }
                     } label: {
                         Image(systemName: assistant.busy ? "stop.fill" : "mic.fill").font(.system(size: 18, weight: .semibold))
                             .frame(width: 44, height: 44)

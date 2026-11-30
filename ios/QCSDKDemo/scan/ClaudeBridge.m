@@ -97,7 +97,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 // Bip para avisar que ya escucha.
 @property (nonatomic, strong) AVAudioEngine *cueEngine;
 @property (nonatomic, strong) AVAudioPlayerNode *cueNode;
+@property (nonatomic, copy) void (^cueCompletion)(BOOL played);  // aviso pendiente del bip en curso
 @property (nonatomic, assign) BOOL endingConversation;   // sonando el aviso de "conversación terminada"
+// Cambia cada vez que empieza o termina una conversación: invalida los pasos retrasados
+// (escuchar de nuevo, reintentar el micrófono, permisos) que quedaron de la anterior.
+@property (nonatomic, assign) NSUInteger flowToken;
 // Rendimiento: tiempos por etapa y compatibilidad con la API.
 @property (nonatomic, strong) NSDate *listenStartedAt;
 @property (nonatomic, assign) NSTimeInterval listenDuration;
@@ -302,7 +306,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)addEntryQuestion:(NSString *)question answer:(NSString *)answer image:(NSData *)image actions:(NSArray *)actions {
-    NSMutableDictionary *e = [@{ @"fecha": [NSDate date],
+    NSMutableDictionary *e = [@{ @"id": [NSUUID UUID].UUIDString,
+                                 @"fecha": [NSDate date],
                                  @"pregunta": question ?: @"",
                                  @"respuesta": answer ?: @"",
                                  @"acciones": [actions componentsJoinedByString:@" · "] ?: @"" } mutableCopy];
@@ -395,49 +400,63 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)endConversationFromButton {
-    [self log:@"Botón de voz: se corta y termina la conversación"];
-    if (self.listening) {
-        self.pendingImage = nil;
-        self.transcript = @"";
-        [self cancelListening];
-    }
-    self.listenAfterSpeech = NO;
-    self.followUpAfterSpeech = NO;
-    self.queuedImage = nil;
-    self.waitingForImage = NO;
-    [self.waitTimer invalidate]; self.waitTimer = nil;
-    [self cancelPhotoWait];
-    self.requestToken++;   // la respuesta en curso se descarta
-    [self.activeStream cancel];
-    self.activeStream = nil;
-    if (self.talking || self.streamingSpeech) [self stopTalking];
-    else [self haltVoice];
+    [self log:[NSString stringWithFormat:@"Botón de voz: se corta y termina la conversación (%@)", [self activityName]]];
+    [self cancelEverything];
     // La próxima vez empieza una conversación nueva (sin el contexto anterior).
     [self.history removeAllObjects];
     // Dos tonos de bajada para confirmar que se cortó.
     self.endingConversation = YES;
     [self configureAudioSessionForSpeaking];
-    NSUInteger t = self.speechToken;
+    NSUInteger t = self.speechToken, flow = self.flowToken;
     [self playTones:@[@1320, @880] leadIn:([ClaudeBridge noProfileSwitch] ? 0.1 : 0.3) completion:^(BOOL played) {
         self.endingConversation = NO;
-        if (t != self.speechToken) return;
+        if (t != self.speechToken || flow != self.flowToken) return;  // ya empezó otra cosa
         [self finishWithStatus:@"Conversación terminada"];
     }];
 }
 
+/// Qué estaba haciendo el asistente (para el registro).
+- (NSString *)activityName {
+    if (self.waitingPhotoToListen) return @"esperando la foto";
+    if (self.listening) return self.isFollowUp ? @"escuchando \"¿algo más?\"" : @"escuchando";
+    if (self.waitingForImage) return @"esperando la foto para responder";
+    if (self.streamingSpeech && self.thinking) return @"respondiendo mientras llega";
+    if (self.thinking) return @"pensando";
+    if (self.talking) return @"hablando";
+    return @"entre una respuesta y la siguiente";
+}
+
+/// Corta todo lo que esté en curso (escuchar, esperar una foto, pensar, hablar) sin terminar la
+/// conversación: quien llama decide qué sigue. La respuesta en curso se descarta.
+- (void)cancelEverything {
+    self.flowToken++;   // pasos retrasados de lo anterior ya no corren
+    if (self.listening) {
+        self.transcript = @"";
+        [self cancelListening];
+    }
+    self.pendingImage = nil;
+    self.queuedImage = nil;
+    self.listenAfterSpeech = NO;
+    self.followUpAfterSpeech = NO;
+    self.waitingForImage = NO;
+    [self.waitTimer invalidate]; self.waitTimer = nil;
+    [self cancelPhotoWait];
+    // Primero la voz: si la respuesta todavía llegaba, stopTalking guarda lo que alcanzó a decir.
+    [self stopTalking];
+    if (self.thinking || self.activeStream) {
+        self.requestToken++;
+        [self.activeStream cancel];
+        self.activeStream = nil;
+        self.thinking = NO;
+    }
+}
+
 - (void)askText:(NSString *)text image:(NSData *)image speak:(BOOL)speak {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.busy && self.thinking) {
-            [self setStatus:@"Espera a que termine la respuesta anterior…"];
-            return;
-        }
-        if (self.listening) { self.pendingImage = nil; [self cancelListening]; }
-        self.listenAfterSpeech = NO;
-        self.followUpAfterSpeech = NO;
-        self.waitingForImage = NO;
-        [self.waitTimer invalidate]; self.waitTimer = nil;
-        [self cancelPhotoWait];  // si llegaba una foto del gesto, no ponerse a escuchar después
-        if (self.talking) [self stopTalking];
+        // Una pregunta nueva reemplaza a la anterior (antes se rechazaba y el texto escrito se perdía).
+        if (self.busy) [self log:[NSString stringWithFormat:@"Pregunta escrita: se corta lo anterior (%@)", [self activityName]]];
+        [self cancelEverything];
+        self.endingConversation = NO;
 
         self.busy = YES;
         self.silentAnswer = !speak;
@@ -473,19 +492,32 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)stop {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.listening) {
-            self.pendingImage = nil;
-            self.transcript = @"";
-            [self cancelListening];
-        }
-        self.listenAfterSpeech = NO;
-        self.followUpAfterSpeech = NO;
-        self.queuedImage = nil;
-        self.requestToken++;   // si había una pregunta en curso, su respuesta se descarta
-        [self.activeStream cancel];
-        self.activeStream = nil;
-        if (self.talking) [self stopTalking];
+        if (self.busy) [self log:[NSString stringWithFormat:@"Detenido desde la app (%@)", [self activityName]]];
+        [self cancelEverything];
+        self.endingConversation = NO;
         [self finishWithStatus:@""];
+    });
+}
+
+- (void)askByVoice {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.suspended) return;
+        if (self.busy) [self log:[NSString stringWithFormat:@"Preguntar desde la app: se corta lo anterior (%@)", [self activityName]]];
+        BOOL photoComing = self.expectingImage;
+        [self cancelEverything];
+        self.endingConversation = NO;
+        self.expectingImage = photoComing;
+        [self beginQuestionWithImage:nil];
+    });
+}
+
+- (void)askByVoiceWithImage:(NSData *)image {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.suspended) return;
+        [self cancelEverything];
+        self.endingConversation = NO;
+        self.expectingImage = NO;
+        [self beginQuestionWithImage:image];
     });
 }
 
@@ -528,7 +560,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         if (!self.thinking && !self.listenAfterSpeech && !self.waitingForImage && !self.talking) {
             // "Ocupado" pero sin hacer nada (quedó trabado, o estaba entre una respuesta y la
             // siguiente escucha): empezar de cero en vez de ignorar el botón.
-            [self log:@"Estado trabado: se reinicia para la nueva pregunta"];
+            [self log:self.endingConversation ? @"Pregunta nueva justo después de terminar la conversación"
+                                              : @"Estado trabado: se reinicia para la nueva pregunta"];
             self.followUpAfterSpeech = NO;
             [self beginQuestionWithImage:imageData];
             return;
@@ -548,6 +581,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)beginQuestionWithImage:(NSData *)imageData {
+    // También corta el bip de "conversación terminada" si todavía sonaba.
+    [self stopTalking];
+    self.endingConversation = NO;
+    NSUInteger flow = ++self.flowToken;
     self.busy = YES;
     self.listenRestarts = 0;
     self.dataMicFailed = NO;
@@ -555,11 +592,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self beginBackgroundTask];
 
     if ([ClaudeBridge apiKey] == nil) {
-        [self speak:@"Falta configurar la clave de la API en la pestaña Configuración de la app." thenListen:NO followUp:NO];
+        [self speak:@"Falta configurar la clave de la API en Ajustes de la app." thenListen:NO followUp:NO];
         return;
     }
 
     [self requestPermissions:^(BOOL granted) {
+        if (flow != self.flowToken) return;  // se canceló mientras se pedían los permisos
         if (!granted) {
             [self speak:@"Necesito permiso de micrófono y de reconocimiento de voz. Revísalo en Ajustes." thenListen:NO followUp:NO];
             return;
@@ -656,29 +694,36 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     } @catch (NSException *e) { completion(NO); return; }
     self.cueEngine = engine;
     self.cueNode = node;
-    __block BOOL done = NO;
-    void (^finish)(BOOL) = ^(BOOL played) {
-        if (done) return;
-        done = YES;
+    // Si otro corta el bip (stopCue), igual se avisa con NO: así nadie queda esperando para
+    // siempre (antes el botón de voz podía quedar ignorado hasta reiniciar la app).
+    self.cueCompletion = completion;
+    __weak typeof(self) weakSelf = self;
+    void (^finish)(void) = ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || self.cueEngine != engine) return;
+        void (^done)(BOOL) = self.cueCompletion;
+        self.cueCompletion = nil;
         [self stopCue];
-        completion(played);
+        if (done) done(YES);
     };
     [node scheduleBuffer:buffer completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (self.cueEngine == engine) finish(YES); });
+        dispatch_async(dispatch_get_main_queue(), finish);
     }];
     [node play];
     // Seguro: si el aviso de "terminó" no llega, seguir igual.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((leadIn + 1.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.cueEngine == engine) finish(YES);
-    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((leadIn + 1.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), finish);
 }
 
 - (void)stopCue {
-    if (!self.cueEngine) return;
-    [self.cueNode stop];
-    [self.cueEngine stop];
-    self.cueNode = nil;
-    self.cueEngine = nil;
+    void (^pending)(BOOL) = self.cueCompletion;
+    self.cueCompletion = nil;
+    if (self.cueEngine) {
+        [self.cueNode stop];
+        [self.cueEngine stop];
+        self.cueNode = nil;
+        self.cueEngine = nil;
+    }
+    if (pending) pending(NO);
 }
 
 - (void)cancelPhotoWait {
@@ -844,7 +889,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         return;
     }
     if (![self configureAudioSessionForListening]) {
-        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        if (followUp) {
+            // Solo era el "¿algo más?": terminar en silencio en vez de avisar un error.
+            [self log:@"No se pudo abrir el micrófono para seguir conversando: se termina"];
+            [self finishWithStatus:@""];
+        } else if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
             // Avisar en vez de quedarse callada (decirlo no necesita el micrófono).
             [self speak:@"No pude abrir el micrófono con la app cerrada. Abre la app e inténtalo de nuevo." thenListen:NO followUp:NO];
         } else {
@@ -886,9 +935,17 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         if (self.listenRestarts < 1) {
             // Un reintento: casi siempre es el Bluetooth que todavía está cambiando de perfil.
             self.listenRestarts++;
+            NSUInteger flow = self.flowToken;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (self.busy && !self.listening) [self startListeningFollowUp:followUp];
+                if (flow == self.flowToken && self.busy && !self.listening && !self.talking && !self.thinking) {
+                    [self startListeningFollowUp:followUp];
+                }
             });
+            return;
+        }
+        if (followUp) {
+            [self log:@"No se pudo abrir el micrófono para seguir conversando: se termina"];
+            [self finishWithStatus:@""];
             return;
         }
         [self speak:@"No pude abrir el micrófono." thenListen:NO followUp:NO];
@@ -1450,7 +1507,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         if (streamed && !self.silentAnswer) [self speakReadySentences:YES];
         NSMutableArray *next = [messages mutableCopy];
         [next addObject:@{ @"role": @"assistant", @"content": blocks }];
-        [self runToolsIn:blocks completion:^(NSArray *results) {
+        [self runToolsIn:blocks token:token completion:^(NSArray *results) {
             if (token != self.requestToken) return;
             [next addObject:@{ @"role": @"user", @"content": results }];
             if (!self.streamingSpeech) [self setStatus:@"Pensando…"];
@@ -1601,22 +1658,28 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 }
 
 /// Ejecuta en orden las herramientas del iPhone que pidió Claude.
-- (void)runToolsIn:(NSArray *)blocks completion:(void (^)(NSArray *results))completion {
+- (void)runToolsIn:(NSArray *)blocks token:(NSUInteger)token completion:(void (^)(NSArray *results))completion {
     NSMutableArray *calls = [NSMutableArray array];
     for (NSDictionary *b in blocks) {
         if ([b isKindOfClass:[NSDictionary class]] && [b[@"type"] isEqual:@"tool_use"]) [calls addObject:b];
     }
-    [self runToolCalls:calls index:0 results:[NSMutableArray array] completion:completion];
+    [self runToolCalls:calls index:0 results:[NSMutableArray array] token:token completion:completion];
 }
 
-- (void)runToolCalls:(NSArray *)calls index:(NSUInteger)i results:(NSMutableArray *)results completion:(void (^)(NSArray *results))completion {
+- (void)runToolCalls:(NSArray *)calls index:(NSUInteger)i results:(NSMutableArray *)results token:(NSUInteger)token
+          completion:(void (^)(NSArray *results))completion {
+    // Si la pregunta se cortó (botón, Detener, pregunta nueva), no seguir con las demás herramientas.
+    if (token != self.requestToken) return;
     if (i >= calls.count) { completion(results); return; }
     NSDictionary *call = calls[i];
     NSString *name = [call[@"name"] isKindOfClass:[NSString class]] ? call[@"name"] : @"";
     NSDictionary *input = [call[@"input"] isKindOfClass:[NSDictionary class]] ? call[@"input"] : @{};
     NSString *toolId = [call[@"id"] isKindOfClass:[NSString class]] ? call[@"id"] : @"";
     [self setStatus:[[ClaudeTools shared] statusForTool:name]];
-    [[ClaudeTools shared] runTool:name input:input completion:^(NSString *result, BOOL isError) {
+    __block BOOL answered = NO;
+    void (^finish)(NSString *, BOOL) = ^(NSString *result, BOOL isError) {
+        if (answered) return;  // ya respondió el seguro de tiempo (o al revés)
+        answered = YES;
         NSLog(@"[ClaudeBridge] herramienta %@ -> %@", name, result);
         NSString *brief = result.length > 180 ? [[result substringToIndex:180] stringByAppendingString:@"…"] : result;
         [self log:[NSString stringWithFormat:@"Herramienta %@%@: %@", name, isError ? @" (error)" : @"",
@@ -1624,10 +1687,17 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         if (!isError) [self.actionsThisTurn addObject:result];
         [results addObject:@{ @"type": @"tool_result",
                               @"tool_use_id": toolId,
-                              @"content": result,
+                              @"content": result.length ? result : @"(sin resultado)",
                               @"is_error": @(isError) }];
-        [self runToolCalls:calls index:i + 1 results:results completion:completion];
-    }];
+        [self runToolCalls:calls index:i + 1 results:results token:token completion:completion];
+    };
+    // Seguro: si una herramienta no contesta (permiso sin responder, Mapas o ubicación trabados),
+    // la respuesta sigue igual en vez de quedarse "trabajando" para siempre.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (answered) return;
+        finish(@"La herramienta no respondió a tiempo. Dile a la persona que no se pudo completar y que lo intente de nuevo.", YES);
+    });
+    [[ClaudeTools shared] runTool:name input:input completion:finish];
 }
 
 - (void)handleAPIError:(NSInteger)code json:(NSDictionary *)json {
@@ -1637,6 +1707,12 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         if ([m isKindOfClass:[NSString class]]) msg = m;
     }
     NSLog(@"[ClaudeBridge] HTTP %ld: %@", (long)code, msg);
+    [self log:[NSString stringWithFormat:@"Error %ld de la API: %@", (long)code, msg.length > 160 ? [[msg substringToIndex:160] stringByAppendingString:@"…"] : (msg ?: @"(sin detalle)")]];
+    if (code == 400 && self.history.count) {
+        // Si el contexto guardado quedó inválido, todas las preguntas siguientes fallarían igual.
+        [self.history removeAllObjects];
+        [self log:@"Se borró el contexto de la conversación para que la próxima pregunta funcione"];
+    }
     NSString *spoken;
     if (code == 401) spoken = @"La clave de la API no es válida.";
     else if (code == 400 && msg && [msg rangeOfString:@"credit" options:NSCaseInsensitiveSearch].location != NSNotFound)
@@ -1873,6 +1949,18 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
     } else {
         [self speakPlain:text token:t leadIn:leadIn];
     }
+    // Seguro: si la voz nunca avisa que terminó (audio trabado), no quedarse "hablando" para
+    // siempre. Unos 0,1 s por letra más margen: siempre más de lo que tarda en decirse.
+    NSTimeInterval limit = 15.0 + 0.1 * text.length;
+    __weak typeof(self) weakSelf = self;
+    [NSTimer scheduledTimerWithTimeInterval:limit repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || t != self.speechToken || !self.talking) return;
+        [self log:@"La voz se quedó trabada: se sigue sin esperarla"];
+        [[LensSpeechPlayer shared] stop];
+        if (self.synth.isSpeaking) [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        [self speechEnded];
+    }];
 }
 
 - (void)speakPlain:(NSString *)text token:(NSUInteger)t leadIn:(NSTimeInterval)leadIn {
@@ -1933,7 +2021,10 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         self.followUpAfterSpeech = NO;
         // Pausa corta para que el Bluetooth vuelva al perfil manos libres.
         NSTimeInterval gap = [ClaudeBridge noProfileSwitch] ? 0.15 : 0.6;
+        NSUInteger flow = self.flowToken;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(gap * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            // Si mientras tanto empezó otra pregunta (botón, foto, texto), esta escucha ya no corresponde.
+            if (flow != self.flowToken) return;
             if (self.busy && !self.listening && !self.talking && !self.thinking) [self startListeningFollowUp:YES];
         });
     } else {
@@ -1970,8 +2061,11 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
             [self log:@"Cambió la ruta de audio: se reabre el micrófono"];
             BOOL followUp = self.isFollowUp;
             [self cancelListening];
+            NSUInteger flow = self.flowToken;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (self.busy && !self.listening && !self.talking) [self startListeningFollowUp:followUp];
+                if (flow == self.flowToken && self.busy && !self.listening && !self.talking && !self.thinking) {
+                    [self startListeningFollowUp:followUp];
+                }
             });
         }
     });
@@ -1980,8 +2074,16 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 #pragma mark - Estado
 
 - (void)finishWithStatus:(NSString *)status {
+    self.flowToken++;
     if (self.streamingSpeech) [self stopTalking];
+    if (self.listening) [self cancelListening];  // no dejar el micrófono (o la voz por datos) abierto
     [self cancelPhotoWait];
+    // Nada de lo pendiente debe aparecer en la próxima conversación (antes una foto guardada
+    // podía usarse mucho después, en vez de seguir conversando).
+    self.pendingImage = nil;
+    self.queuedImage = nil;
+    self.listenAfterSpeech = NO;
+    self.followUpAfterSpeech = NO;
     self.currentQuestion = nil;
     self.currentImage = nil;
     self.silentAnswer = NO;
