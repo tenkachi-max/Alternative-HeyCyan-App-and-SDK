@@ -318,6 +318,7 @@ struct AudioProbeView: View {
     @State private var step = ""
     @State private var secondsLeft = 0
     @State private var report = ""
+    @State private var hasCapture = false
 
     var body: some View {
         List {
@@ -339,11 +340,17 @@ struct AudioProbeView: View {
                         }, completion: { text in
                             report = text
                             running = false
+                            hasCapture = AudioProbe.shared().hasCapture
                         })
                     } label: { Label("Empezar la prueba", systemImage: "play.circle.fill") }
                 }
             }
             if !report.isEmpty {
+                if hasCapture {
+                    Section(footer: Text("Es lo que llegó de los lentes en el paso 2, decodificado. Si oyes tu voz contando, los lentes pueden mandar la voz como datos.")) {
+                        Button { AudioProbe.shared().playLastCapture() } label: { Label("Escuchar lo grabado", systemImage: "play.circle.fill") }
+                    }
+                }
                 Section(header: Text("Informe (también queda en Eventos de los lentes)")) {
                     Button { UIPasteboard.general.string = report } label: { Label("Copiar el informe", systemImage: "doc.on.doc") }
                     Text(report).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)

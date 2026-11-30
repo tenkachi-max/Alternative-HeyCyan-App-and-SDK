@@ -9,6 +9,7 @@
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <CoreBluetooth/CoreBluetooth.h>
 #import <ExternalAccessory/ExternalAccessory.h>
+#import <AVFoundation/AVFoundation.h>
 
 static const NSInteger kPhaseButton = 1;   // la persona aprieta el botón de voz y habla
 static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del SDK y habla
@@ -112,6 +113,10 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
 @property (nonatomic, assign) NSUInteger token;
 @property (nonatomic, assign) BOOL wasSuspended;
 @property (nonatomic, assign) BOOL observing;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSData *> *> *speechPackets;  // paso 2, por canal
+@property (nonatomic, strong, nullable) AVAudioPCMBuffer *capture;
+@property (nonatomic, strong, nullable) AVAudioEngine *playEngine;
+@property (nonatomic, strong, nullable) AVAudioPlayerNode *playNode;
 - (void)finish;
 @end
 
@@ -129,6 +134,7 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
         _report = [NSMutableString string];
         _enabledByProbe = [NSMutableArray array];
         _stats = [NSMutableDictionary dictionary];
+        _speechPackets = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -172,6 +178,8 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     self.peripheral = peripheral;
     [self.report setString:@""];
     [self.stats removeAllObjects];
+    [self.speechPackets removeAllObjects];
+    self.capture = nil;
     [self.enabledByProbe removeAllObjects];
     self.phase = 0;
 
@@ -292,6 +300,11 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
         s[@"bytes"] = @([s[@"bytes"] integerValue] + (NSInteger)data.length);
         s[@"min"] = @(MIN([s[@"min"] integerValue], (NSInteger)data.length));
         s[@"max"] = @(MAX([s[@"max"] integerValue], (NSInteger)data.length));
+        if (self.phase == kPhaseSpeech && [key hasPrefix:@"BLE "]) {
+            NSMutableArray *list = self.speechPackets[key];
+            if (!list) { list = [NSMutableArray array]; self.speechPackets[key] = list; }
+            if (list.count < 3000) [list addObject:[data copy]];
+        }
     };
     if ([NSThread isMainThread]) work(); else dispatch_async(dispatch_get_main_queue(), work);
 }
@@ -318,6 +331,208 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     NSMutableData *all = [NSMutableData data];
     for (NSData *d in datas) [all appendData:d];
     [self count:[@"SDK " stringByAppendingString:name] data:all];
+}
+
+#pragma mark Análisis del audio
+
+/// Lo que dice el primer byte de un paquete Opus (TOC): modo, ancho de banda y duración.
+- (NSString *)describeTOC:(uint8_t)toc frameMs:(double *)frameMs frames:(NSInteger *)frames {
+    NSInteger config = toc >> 3, code = toc & 3;
+    NSString *mode, *band;
+    double ms;
+    if (config < 12) {
+        mode = @"SILK";
+        band = config < 4 ? @"8 kHz" : config < 8 ? @"12 kHz" : @"16 kHz";
+        ms = ((double[]){10, 20, 40, 60})[config % 4];
+    } else if (config < 16) {
+        mode = @"híbrido";
+        band = config < 14 ? @"24 kHz" : @"48 kHz";
+        ms = (config % 2) ? 20 : 10;
+    } else {
+        mode = @"CELT";
+        NSInteger b = (config - 16) / 4;
+        band = @[@"8 kHz", @"16 kHz", @"24 kHz", @"48 kHz"][MIN(b, (NSInteger)3)];
+        ms = ((double[]){2.5, 5, 10, 20})[config % 4];
+    }
+    NSInteger n = code == 0 ? 1 : (code == 3 ? 0 : 2);  // 0 = el número viene en el byte siguiente
+    if (frameMs) *frameMs = ms;
+    if (frames) *frames = n;
+    NSString *count = n ? [NSString stringWithFormat:@"%ld trozo(s) por paquete", (long)n] : @"varios trozos por paquete";
+    return [NSString stringWithFormat:@"Opus %@, %@, %.1f ms por trozo, %@, %@", mode, band, ms,
+            count, (toc & 4) ? @"estéreo" : @"mono"];
+}
+
+- (void)analyzeSpeech {
+    NSString *key = nil;
+    for (NSString *k in self.speechPackets) {
+        if (!key || self.speechPackets[k].count > self.speechPackets[key].count) key = k;
+    }
+    NSArray<NSData *> *packets = key ? self.speechPackets[key] : @[];
+    if (packets.count < 20) { [self line:@"\nANÁLISIS: muy pocos paquetes para analizar."]; return; }
+    [self line:[NSString stringWithFormat:@"\nANÁLISIS de %@: %lu paquetes", key, (unsigned long)packets.count]];
+
+    // Tamaños más comunes.
+    NSCountedSet *sizes = [NSCountedSet set];
+    for (NSData *d in packets) [sizes addObject:@(d.length)];
+    NSArray *sortedSizes = [sizes.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) {
+        return [@([sizes countForObject:b]) compare:@([sizes countForObject:a])];
+    }];
+    NSMutableArray *sizeText = [NSMutableArray array];
+    for (NSNumber *n in [sortedSizes subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)4, sortedSizes.count))]) {
+        [sizeText addObject:[NSString stringWithFormat:@"%@ bytes ×%lu", n, (unsigned long)[sizes countForObject:n]]];
+    }
+    [self line:[@"Tamaños: " stringByAppendingString:[sizeText componentsJoinedByString:@", "]]];
+    NSUInteger mainSize = [sortedSizes.firstObject unsignedIntegerValue];
+    NSMutableArray<NSData *> *main = [NSMutableArray array];
+    for (NSData *d in packets) if (d.length == mainSize) [main addObject:d];
+
+    // Qué bytes se repiten en todos los paquetes principales (cabecera fija y, si es Opus, el TOC).
+    NSInteger payloadOffset = -1;
+    NSMutableArray *byteText = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN(mainSize, (NSUInteger)12); i++) {
+        NSCountedSet *values = [NSCountedSet set];
+        for (NSData *d in main) [values addObject:@(((const uint8_t *)d.bytes)[i])];
+        NSNumber *top = nil;
+        for (NSNumber *v in values) if (!top || [values countForObject:v] > [values countForObject:top]) top = v;
+        double share = (double)[values countForObject:top] / main.count;
+        [byteText addObject:[NSString stringWithFormat:@"%lu:%02x(%.0f%%)", (unsigned long)i, top.unsignedCharValue, share * 100]];
+        // El TOC de Opus: el primer byte fijo después de bytes que cambian (la cabecera trae un CRC).
+        if (payloadOffset < 0 && i >= 4 && share >= 0.7) {
+            double prevShare = 0;
+            NSCountedSet *prev = [NSCountedSet set];
+            for (NSData *d in main) [prev addObject:@(((const uint8_t *)d.bytes)[i - 1])];
+            for (NSNumber *v in prev) prevShare = MAX(prevShare, (double)[prev countForObject:v] / main.count);
+            if (prevShare < 0.7) payloadOffset = (NSInteger)i;
+        }
+    }
+    [self line:[@"Bytes fijos (posición:valor): " stringByAppendingString:[byteText componentsJoinedByString:@" "]]];
+    if (payloadOffset < 0) payloadOffset = 6;
+    if ((NSUInteger)payloadOffset >= mainSize) {
+        [self line:@"Los paquetes son demasiado cortos para traer voz."];
+        [self saveDump:packets key:key];
+        return;
+    }
+    uint8_t toc = ((const uint8_t *)main.firstObject.bytes)[payloadOffset];
+    double frameMs = 20;
+    NSInteger frames = 1;
+    NSString *tocText = [self describeTOC:toc frameMs:&frameMs frames:&frames];
+    [self line:[NSString stringWithFormat:@"Voz desde el byte %ld (TOC %02x): %@", (long)payloadOffset, toc, tocText]];
+
+    // Los primeros paquetes completos, para estudiarlos.
+    [self line:@"Primeros paquetes:"];
+    for (NSUInteger i = 0; i < MIN((NSUInteger)24, packets.count); i++) {
+        [self line:[NSString stringWithFormat:@"  %02lu %@", (unsigned long)i, [self hex:packets[i] max:64]]];
+    }
+    [self saveDump:packets key:key];
+
+    // Decodificar como Opus y medir el volumen.
+    NSMutableArray<NSData *> *payloads = [NSMutableArray array];
+    for (NSData *d in main) [payloads addObject:[d subdataWithRange:NSMakeRange(payloadOffset, d.length - payloadOffset)]];
+    NSString *error = nil;
+    UInt32 fpp = (UInt32)(frameMs * 16 * MAX((NSInteger)1, frames));
+    AVAudioPCMBuffer *pcm = [self decodeOpus:payloads framesPerPacket:fpp error:&error];
+    if (!pcm) {
+        [self line:[NSString stringWithFormat:@"Decodificar como Opus: falló (%@)", error ?: @"?"]];
+        return;
+    }
+    float peak = 0;
+    double sum = 0;
+    float *samples = pcm.floatChannelData[0];
+    for (AVAudioFrameCount i = 0; i < pcm.frameLength; i++) { peak = MAX(peak, fabsf(samples[i])); sum += samples[i] * samples[i]; }
+    double rms = pcm.frameLength ? sqrt(sum / pcm.frameLength) : 0;
+    [self line:[NSString stringWithFormat:@"Decodificar como Opus: %.1f s de audio, nivel máximo %.0f%%, promedio %.1f%%",
+                pcm.frameLength / pcm.format.sampleRate, peak * 100, rms * 100]];
+    if (peak > 0.001) {
+        float gain = MIN(0.9f / peak, 20.0f);  // subir el volumen para escucharlo bien
+        for (AVAudioFrameCount i = 0; i < pcm.frameLength; i++) samples[i] *= gain;
+    }
+    self.capture = pcm;
+    [self line:@"Toca \"Escuchar lo grabado\": si oyes tu voz contando, ¡los lentes mandan la voz como datos!"];
+}
+
+- (void)saveDump:(NSArray<NSData *> *)packets key:(NSString *)key {
+    NSMutableString *dump = [NSMutableString stringWithFormat:@"# %@ — %lu paquetes\n", key, (unsigned long)packets.count];
+    for (NSData *d in packets) { [dump appendString:[self hex:d max:d.length]]; [dump appendString:@"\n"]; }
+    NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    [dump writeToURL:[docs URLByAppendingPathComponent:@"prueba_audio.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+/// Decodifica paquetes Opus sueltos (sin contenedor) a audio de 16 kHz mono.
+- (nullable AVAudioPCMBuffer *)decodeOpus:(NSArray<NSData *> *)payloads framesPerPacket:(UInt32)fpp error:(NSString **)errorText {
+    AudioStreamBasicDescription asbd = {0};
+    asbd.mSampleRate = 16000;
+    asbd.mFormatID = kAudioFormatOpus;
+    asbd.mChannelsPerFrame = 1;
+    asbd.mFramesPerPacket = fpp ?: 320;
+    AVAudioFormat *inFormat = [[AVAudioFormat alloc] initWithStreamDescription:&asbd];
+    AVAudioFormat *outFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:16000 channels:1 interleaved:NO];
+    AVAudioConverter *converter = inFormat && outFormat ? [[AVAudioConverter alloc] initFromFormat:inFormat toFormat:outFormat] : nil;
+    if (!converter) { if (errorText) *errorText = @"iOS no aceptó el formato Opus"; return nil; }
+
+    NSMutableData *all = [NSMutableData data];
+    NSInteger failures = 0;
+    NSString *lastError = nil;
+    for (NSData *payload in payloads) {
+        AVAudioCompressedBuffer *packet = [[AVAudioCompressedBuffer alloc] initWithFormat:inFormat packetCapacity:1 maximumPacketSize:payload.length];
+        memcpy(packet.data, payload.bytes, payload.length);
+        packet.byteLength = (UInt32)payload.length;
+        packet.packetCount = 1;
+        packet.packetDescriptions[0].mStartOffset = 0;
+        packet.packetDescriptions[0].mDataByteSize = (UInt32)payload.length;
+        packet.packetDescriptions[0].mVariableFramesInPacket = 0;
+        AVAudioPCMBuffer *out = [[AVAudioPCMBuffer alloc] initWithPCMFormat:outFormat frameCapacity:1920];
+        __block BOOL given = NO;
+        NSError *err = nil;
+        AVAudioConverterOutputStatus status = [converter convertToBuffer:out error:&err withInputFromBlock:
+            ^AVAudioBuffer *(AVAudioPacketCount count, AVAudioConverterInputStatus *inputStatus) {
+                if (given) { *inputStatus = AVAudioConverterInputStatus_NoDataNow; return nil; }
+                given = YES;
+                *inputStatus = AVAudioConverterInputStatus_HaveData;
+                return packet;
+            }];
+        if (status == AVAudioConverterOutputStatus_Error) {
+            failures++;
+            lastError = err.localizedDescription ?: [NSString stringWithFormat:@"código %ld", (long)err.code];
+            continue;
+        }
+        if (out.frameLength) [all appendBytes:out.floatChannelData[0] length:out.frameLength * sizeof(float)];
+    }
+    AVAudioFrameCount total = (AVAudioFrameCount)(all.length / sizeof(float));
+    if (total == 0) {
+        if (errorText) *errorText = [NSString stringWithFormat:@"%ld de %lu paquetes con error: %@", (long)failures,
+                                     (unsigned long)payloads.count, lastError ?: @"sin audio"];
+        return nil;
+    }
+    if (failures) [self line:[NSString stringWithFormat:@"(%ld paquetes no se pudieron decodificar: %@)", (long)failures, lastError]];
+    AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:outFormat frameCapacity:total];
+    memcpy(pcm.floatChannelData[0], all.bytes, all.length);
+    pcm.frameLength = total;
+    return pcm;
+}
+
+- (BOOL)hasCapture { return self.capture != nil; }
+
+- (void)playLastCapture {
+    AVAudioPCMBuffer *pcm = self.capture;
+    if (!pcm || self.running) return;
+    [self.playNode stop];
+    [self.playEngine stop];
+    NSError *error = nil;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&error];
+    [session setActive:YES error:&error];
+    AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+    AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
+    [engine attachNode:node];
+    [engine connect:node to:engine.mainMixerNode format:pcm.format];
+    if (![engine startAndReturnError:&error]) {
+        [[GlassesHub shared] logEvent:[NSString stringWithFormat:@"Prueba audio: no se pudo reproducir (%@)", error.localizedDescription]];
+        return;
+    }
+    self.playEngine = engine;
+    self.playNode = node;
+    [node scheduleBuffer:pcm completionHandler:nil];
+    [node play];
 }
 
 #pragma mark Final
@@ -393,6 +608,7 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     [self restore];
     [self reportPhase:kPhaseButton title:@"PASO 1 — botón de voz y contar" seconds:12];
     [self reportPhase:kPhaseSpeech title:@"PASO 2 — modo reconocimiento de voz y contar" seconds:10];
+    [self analyzeSpeech];
     [self reportAccessories:@"\niAP2 al terminar"];
     [self line:[self verdict]];
     self.running = NO;

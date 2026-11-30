@@ -26,6 +26,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Corta la prueba y deja todo como estaba.
 - (void)cancel;
 
+/// YES si la última prueba guardó audio que se pudo decodificar como voz.
+@property (nonatomic, readonly) BOOL hasCapture;
+/// Reproduce (por los lentes o el iPhone) el audio decodificado en la última prueba.
+- (void)playLastCapture;
+
 @end
 
 NS_ASSUME_NONNULL_END
