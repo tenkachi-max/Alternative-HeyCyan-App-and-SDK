@@ -355,7 +355,7 @@ struct MemoryView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Memoria")
         .onAppear(perform: reload)
-        .onReceive(NotificationCenter.default.publisher(for: ClaudeMemoryChangedNotification)) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.ClaudeMemoryChanged)) { _ in reload() }
         .alert("¿Borrar toda la memoria?", isPresented: $confirmClear) {
             Button("Borrar todo", role: .destructive) { ClaudeMemory.shared().removeAll(); reload() }
             Button("Cancelar", role: .cancel) {}
