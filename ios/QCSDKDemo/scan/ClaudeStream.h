@@ -44,6 +44,9 @@ typedef void (^ClaudeStreamCompletion)(NSDictionary * _Nullable message, NSInteg
 /// YES si ya llegó al menos un trozo de texto.
 @property (nonatomic, readonly) BOOL receivedText;
 
+/// La sesión que usan todas las llamadas (para reutilizar la misma conexión con la API).
++ (NSURLSession *)sharedSession;
+
 - (void)start;
 /// Corta la conexión. Después de esto no se llama a ningún handler.
 - (void)cancel;

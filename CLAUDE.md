@@ -195,6 +195,12 @@ están en Objective-C.
   el texto del usuario **tal como se envió** (con la fecha) cuando no hay foto.
 - Si la API rechaza (400) el effort, la búsqueda nueva o el `cache_control` en mensajes,
   `recoverFromBadRequest:` apaga eso y reintenta (queda anotado en el registro).
+- Velocidad: todas las llamadas usan **una sola `NSURLSession`** (`+[ClaudeStream sharedSession]`,
+  con un router por tarea) para reutilizar la conexión TLS. Al empezar a escuchar, si pasó más de
+  1 min desde la última llamada, `prewarmForImage:` manda un `max_tokens: 0` (mismo modelo, tools,
+  system y effort; sin `cache_control` en el mensaje de relleno) que abre la conexión y escribe la
+  caché ("Precalentado en X s" en el registro). La pausa que cierra la pregunta es 1,2 s con 4
+  palabras o más y 1,6 s con menos.
 - El registro anota por vuelta los tokens y la caché ("Vuelta N: entrada … (caché leída …)") y
   por pregunta los tiempos ("Tiempos: escuchar … · primer texto … · primera frase …").
   El bucle maneja `tool_use` y `pause_turn` (máximo 8 vueltas) y reintenta errores 429, 5xx, 529
@@ -206,6 +212,13 @@ están en Objective-C.
 - Las respuestas se leen en voz alta: texto plano, sin markdown ni URLs (`cleanForSpeech`).
 - Antes de usar una API o un modelo que no esté aquí, revisa la documentación actual
   (https://docs.claude.com).
+
+## Funciones de los lentes por descubrir
+
+Ajustes → Lentes → "Probar funciones de los lentes" (`-[GlassesHub runFeatureTest:completion:]`):
+hacer sonar (`FindDevice`), palabra de activación (`setVoiceWakeup`), detección de uso
+(`setWearingDetection`), volumen (`getVolume`/`setVolume`), aviso de IA (`setAISpeekModel`),
+versión y configuración. Falta que el usuario cuente qué hace cada una en sus BV200.
 
 ## Pendiente de diagnóstico
 
@@ -244,7 +257,7 @@ están en Objective-C.
      Dispositivos con un mapa y un botón de ruta.
    - Limitación: con permiso "Al usar la app", iOS puede no entregar la ubicación en segundo
      plano. Dejarlo anotado en el registro y explicarlo en la interfaz.
-5. **Atajo de Siri.** App Intents (iOS 16+, con `@available`) y un `AppShortcutsProvider`.
+5. ~~**Atajo de Siri.**~~ Descartado por el usuario (no lo quiere de momento). App Intents (iOS 16+, con `@available`) y un `AppShortcutsProvider`.
    - Frases que incluyan el nombre de la app, por ejemplo "Pregúntale a Lentes IA" (que abre la
      app y empieza a escuchar) y "Pregúntale a Lentes IA \<texto\>" (que responde con diálogo).
    - No requiere cuenta de pago.

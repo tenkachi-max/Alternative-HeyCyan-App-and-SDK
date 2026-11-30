@@ -107,6 +107,7 @@ struct SettingsView: View {
                         row("camera.aperture", "Calidad de la foto de IA", detail: PhotoQualityView.name(GlassesHub.aiPhotoQuality))
                     }
                     NavigationLink(destination: EventLogView()) { row("list.bullet.rectangle", "Eventos de los lentes", detail: "\(glasses.eventLog.count)") }
+                    NavigationLink(destination: GlassesFeaturesView()) { row("sparkles", "Probar funciones de los lentes") }
                     NavigationLink(destination: AudioProbeView()) { row("waveform.badge.magnifyingglass", "Prueba: ¿la voz llega como datos?") }
                     Button { showTools = true } label: { row("wrench.and.screwdriver", "Herramientas avanzadas") }
                     Button(role: .destructive) { confirmUnbind = true } label: { rowLabel("xmark.circle", "Desvincular lentes", tint: .red) }
@@ -412,6 +413,62 @@ struct PhotoQualityView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Foto de IA")
+    }
+}
+
+// MARK: - Probar funciones de los lentes
+
+struct GlassesFeaturesView: View {
+    @State private var results: [String: String] = [:]
+    @State private var running: String?
+
+    private let groups: [(String, String, [(String, String)])] = [
+        ("Encontrar los lentes", "Si los lentes están cerca, deberían sonar.", [("sonar", "Hacer sonar los lentes")]),
+        ("Palabra de activación", "Los lentes escuchan una palabra clave y se activan sin apretar el botón. Actívala y prueba decir \"Hey Cyan\" u otras palabras; mira si aparece \"BOTÓN DE VOZ\" en Eventos de los lentes.",
+         [("activacion_estado", "Ver si está activa"), ("activacion_on", "Activar"), ("activacion_off", "Desactivar")]),
+        ("Detección de uso", "Si los lentes saben cuándo los tienes puestos. Pruébalo con los lentes puestos y sacados.",
+         [("uso_estado", "Ver estado"), ("uso_on", "Activar"), ("uso_off", "Desactivar")]),
+        ("Volumen de los lentes", "El volumen propio de los lentes (aparte del iPhone).",
+         [("volumen", "Ver volumen"), ("volumen_subir", "Subir uno"), ("volumen_bajar", "Bajar uno")]),
+        ("Aviso de IA en los lentes", "Le dice a los lentes que la IA está pensando o hablando. Fíjate si suenan, vibran o cambia la luz.",
+         [("ia_pensando", "IA pensando"), ("ia_hablando", "IA hablando"), ("ia_detener", "Terminar")]),
+        ("Información", "", [("version", "Versión de los lentes"), ("config", "Configuración")]),
+    ]
+
+    var body: some View {
+        List {
+            Section(footer: Text("Prueba cada función con los lentes puestos y cuéntale a Claude qué pasó. Los resultados también quedan en Eventos de los lentes.")) {
+                EmptyView()
+            }
+            ForEach(groups.indices, id: \.self) { g in
+                let group = groups[g]
+                Section(header: Text(group.0), footer: group.1.isEmpty ? nil : Text(group.1)) {
+                    ForEach(group.2.indices, id: \.self) { i in
+                        let item = group.2[i]
+                        Button {
+                            running = item.0
+                            GlassesHub.shared().runFeatureTest(item.0) { text in
+                                results[item.0] = text
+                                if running == item.0 { running = nil }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(item.1)
+                                    Spacer()
+                                    if running == item.0 { ProgressView() }
+                                }
+                                if let r = results[item.0] {
+                                    Text(r).font(.system(size: 12)).foregroundColor(Theme.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Funciones de los lentes")
     }
 }
 

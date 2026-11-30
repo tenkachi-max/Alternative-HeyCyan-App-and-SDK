@@ -8,6 +8,7 @@
 #import <QCSDK/QCSDKManager.h>
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <CoreBluetooth/CoreBluetooth.h>
+#import <QCSDK/QCVolumeInfoModel.h>
 
 static NSString * const kAIPhotoQualityKey = @"GlassesAIPhotoQuality";
 
@@ -313,6 +314,77 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
             [self addLog:@"No se pudo descargar la miniatura"];
         });
     }];
+}
+
+#pragma mark - Probar funciones de los lentes
+
+- (NSString *)describe:(id)result {
+    if (!result) return @"(sin datos)";
+    if ([result isKindOfClass:[QCVolumeInfoModel class]]) {
+        QCVolumeInfoModel *v = result;
+        return [NSString stringWithFormat:@"música %ld (%ld–%ld), llamada %ld (%ld–%ld), sistema %ld (%ld–%ld), modo %ld",
+                (long)v.musicCurrent, (long)v.musicMin, (long)v.musicMax, (long)v.callCurrent, (long)v.callMin, (long)v.callMax,
+                (long)v.systemCurrent, (long)v.systemMin, (long)v.systemMax, (long)v.mode];
+    }
+    NSString *d = [result description];
+    d = [d stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    return d.length > 300 ? [[d substringToIndex:300] stringByAppendingString:@"…"] : d;
+}
+
+- (void)runFeatureTest:(NSString *)name completion:(void (^)(NSString *))completion {
+    void (^done)(NSString *) = ^(NSString *text) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self addLog:[NSString stringWithFormat:@"Prueba %@: %@", name, text]];
+            completion(text);
+        });
+    };
+    if (self.state != QCStateConnected) { done(@"Los lentes no están conectados."); return; }
+    void (^ok)(BOOL, NSError *, id) = ^(BOOL success, NSError *error, id result) {
+        done([NSString stringWithFormat:@"%@ — %@", success ? @"respondió" : @"falló",
+              error ? error.localizedDescription : [self describe:result]]);
+    };
+    void (^okSimple)(BOOL, NSError *) = ^(BOOL success, NSError *error) {
+        done(success ? @"respondió" : [NSString stringWithFormat:@"falló — %@", error.localizedDescription ?: @"?"]);
+    };
+    if ([name isEqualToString:@"sonar"]) {
+        [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeFindDevice success:^{ done(@"orden enviada: ¿sonaron los lentes?"); }
+                                  fail:^(NSInteger mode) { done([NSString stringWithFormat:@"falló (modo actual %ld)", (long)mode]); }];
+    } else if ([name isEqualToString:@"activacion_estado"]) {
+        [QCSDKCmdCreator getVoiceWakeupWithFinished:ok];
+    } else if ([name isEqualToString:@"activacion_on"] || [name isEqualToString:@"activacion_off"]) {
+        [QCSDKCmdCreator setVoiceWakeup:[name hasSuffix:@"on"] finished:ok];
+    } else if ([name isEqualToString:@"uso_estado"]) {
+        [QCSDKCmdCreator getWearingDetectionWithFinished:ok];
+    } else if ([name isEqualToString:@"uso_on"] || [name isEqualToString:@"uso_off"]) {
+        [QCSDKCmdCreator setWearingDetection:[name hasSuffix:@"on"] finished:ok];
+    } else if ([name isEqualToString:@"volumen"]) {
+        [QCSDKCmdCreator getVolumeWithFinished:ok];
+    } else if ([name isEqualToString:@"volumen_subir"] || [name isEqualToString:@"volumen_bajar"]) {
+        NSInteger step = [name hasSuffix:@"subir"] ? 1 : -1;
+        [QCSDKCmdCreator getVolumeWithFinished:^(BOOL success, NSError *error, id result) {
+            if (![result isKindOfClass:[QCVolumeInfoModel class]]) { ok(success, error, result); return; }
+            QCVolumeInfoModel *v = result;
+            v.musicCurrent = MAX(v.musicMin, MIN(v.musicMax, v.musicCurrent + step));
+            v.mode = QCVolumeModeMusic;
+            [QCSDKCmdCreator setVolume:v finished:ok];
+        }];
+    } else if ([name isEqualToString:@"ia_pensando"]) {
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStart finished:okSimple];
+    } else if ([name isEqualToString:@"ia_hablando"]) {
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStart finished:okSimple];
+    } else if ([name isEqualToString:@"ia_detener"]) {
+        [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeThinkingStop finished:^(BOOL a, NSError *e) {
+            [QCSDKCmdCreator setAISpeekModel:QGAISpeakModeStop finished:okSimple];
+        }];
+    } else if ([name isEqualToString:@"config"]) {
+        [QCSDKCmdCreator getDeviceConfigWithFinished:ok];
+    } else if ([name isEqualToString:@"version"]) {
+        [QCSDKCmdCreator getDeviceVersionInfoSuccess:^(NSString *a, NSString *b, NSString *c, NSString *d) {
+            done([NSString stringWithFormat:@"hardware %@ · firmware %@ · %@ · %@", a, b, c, d]);
+        } fail:^{ done(@"falló"); }];
+    } else {
+        done(@"prueba desconocida");
+    }
 }
 
 - (void)claimDelegates {

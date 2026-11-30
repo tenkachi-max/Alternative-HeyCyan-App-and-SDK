@@ -31,7 +31,8 @@ static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/mess
 
 static const NSTimeInterval kNoSpeechTimeout  = 6.0;   // primera pregunta: si no dices nada
 static const NSTimeInterval kFollowUpTimeout  = 4.5;   // seguir conversando: espera más corta
-static const NSTimeInterval kSilenceAfterTalk = 1.6;   // pausa que cierra la pregunta
+static const NSTimeInterval kSilenceAfterTalk = 1.6;   // pausa que cierra la pregunta (frases cortas)
+static const NSTimeInterval kSilenceAfterLong = 1.2;   // pausa que cierra la pregunta (4 palabras o más)
 static const NSTimeInterval kMaxListen        = 20.0;  // tope de grabación
 static const NSUInteger     kMaxHistory       = 12;    // mensajes de texto recordados
 static const NSUInteger     kMaxEntries       = 60;    // capturas guardadas en el historial
@@ -107,6 +108,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) BOOL noEffort;             // la API no aceptó output_config.effort
 @property (nonatomic, assign) BOOL noHistoryCache;       // la API no aceptó cache_control en mensajes
 @property (nonatomic, assign) BOOL legacyWebSearch;      // la API no aceptó web_search_20260209
+@property (nonatomic, strong) NSDate *lastApiCallAt;     // para saber si conviene precalentar
+@property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
 @end
 
 @implementation ClaudeBridge
@@ -930,6 +933,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)runRecognition:(SFSpeechAudioBufferRecognitionRequest *)req followUp:(BOOL)followUp {
     self.listening = YES;
     self.listenStartedAt = [NSDate date];
+    [self prewarmForImage:(self.pendingImage != nil || self.expectingImage)];
     [self setStatus:followUp ? @"¿Algo más? Te escucho…" : @"Escuchando…"];
 
     __weak typeof(self) weakSelf = self;
@@ -939,7 +943,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             if (!self || !self.listening || self.request != req) return;  // de una escucha anterior
             if (result) {
                 self.transcript = result.bestTranscription.formattedString ?: @"";
-                [self restartSilenceTimer:kSilenceAfterTalk];
+                // Con una frase ya larga, una pausa más corta basta para dar por terminada la pregunta.
+                self.lastSilence = result.bestTranscription.segments.count >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
+                [self restartSilenceTimer:self.lastSilence];
                 if (result.isFinal) { [self finishListening]; return; }
             }
             if (err) [self finishListening];
@@ -1204,16 +1210,21 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream {
+    return [self requestForMessages:messages stream:stream maxTokens:1500 cacheHistory:!self.noHistoryCache];
+}
+
+- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream maxTokens:(NSInteger)maxTokens
+                              cacheHistory:(BOOL)cacheHistory {
     // El prompt fijo va en caché; la memoria personal cambia, así que va en un bloque aparte después.
     NSMutableArray *system = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": [self systemPrompt],
                                                                 @"cache_control": @{ @"type": @"ephemeral" } }];
     NSString *memoryBlock = [[ClaudeMemory shared] promptBlock];
     if (memoryBlock) [system addObject:@{ @"type": @"text", @"text": memoryBlock }];
     NSMutableDictionary *body = [@{ @"model": [ClaudeBridge model],
-                                    @"max_tokens": @1500,
+                                    @"max_tokens": @(maxTokens),
                                     @"system": system,
                                     @"tools": [self tools],
-                                    @"messages": self.noHistoryCache ? messages : [self messagesWithCacheBreakpoint:messages] } mutableCopy];
+                                    @"messages": cacheHistory ? [self messagesWithCacheBreakpoint:messages] : messages } mutableCopy];
     if (stream) body[@"stream"] = @YES;
     if (!self.noEffort && self.currentEffort) body[@"output_config"] = @{ @"effort": self.currentEffort };
     NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
@@ -1231,9 +1242,40 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     return req;
 }
 
+/// Mientras la persona habla: abre la conexión con la API y deja lista la caché del prompt, para
+/// que la pregunta salga "en caliente". Pide 0 tokens (no genera respuesta); cuesta muy poco.
+/// Solo si pasó más de un minuto desde la última llamada (si no, ya está todo caliente).
+- (void)prewarmForImage:(BOOL)withImage {
+    if (![ClaudeBridge apiKey]) return;
+    if (self.lastApiCallAt && [[NSDate date] timeIntervalSinceDate:self.lastApiCallAt] < 60) return;
+    self.lastApiCallAt = [NSDate date];
+    // El mismo nivel de razonamiento que tendrá la pregunta (es parte de lo que se guarda en caché).
+    self.currentEffort = withImage ? @"medium" : @"low";
+    NSArray *messages = @[ @{ @"role": @"user", @"content": @"warmup" } ];
+    NSMutableURLRequest *req = [self requestForMessages:messages stream:NO maxTokens:0 cacheHistory:NO];
+    if (!req) return;
+    req.timeoutInterval = 20;
+    NSDate *start = [NSDate date];
+    [[[ClaudeStream sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger code = [(NSHTTPURLResponse *)response statusCode];
+        NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSDictionary *usage = [json isKindOfClass:[NSDictionary class]] ? json[@"usage"] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error || code != 200) {
+                [self log:[NSString stringWithFormat:@"Precalentado falló (%@)", error ? error.localizedDescription : [NSString stringWithFormat:@"HTTP %ld", (long)code]]];
+                return;
+            }
+            [self log:[NSString stringWithFormat:@"Precalentado en %.1f s (caché leída %@, guardada %@)",
+                       [[NSDate date] timeIntervalSinceDate:start], usage[@"cache_read_input_tokens"] ?: @0,
+                       usage[@"cache_creation_input_tokens"] ?: @0]];
+        });
+    }] resume];
+}
+
 /// Una vuelta de la conversación: con streaming si está activo y funcionando; si no, la llamada normal.
 - (void)sendMessages:(NSArray *)messages question:(NSString *)question image:(NSData *)image round:(NSInteger)round
              attempt:(NSInteger)attempt token:(NSUInteger)token {
+    self.lastApiCallAt = [NSDate date];
     if ([ClaudeBridge streamingEnabled] && !self.streamingBroken) {
         [self streamMessages:messages question:question image:image round:round attempt:attempt token:token];
     } else {
@@ -1355,7 +1397,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     NSMutableURLRequest *req = [self requestForMessages:messages stream:NO];
     if (!req) { self.thinking = NO; [self failWith:@"No pude preparar la pregunta."]; return; }
 
-    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    [[[ClaudeStream sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token != self.requestToken) return;  // la pregunta se canceló mientras tanto
             NSInteger code = error ? 0 : [(NSHTTPURLResponse *)response statusCode];
@@ -1462,7 +1504,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         return d ? [NSString stringWithFormat:@"%.1f s", [d timeIntervalSinceDate:sent]] : @"—";
     };
     [self log:[NSString stringWithFormat:@"Tiempos: escuchar %.1f s (incluye %.1f s de silencio final) · primer texto de Claude %@ · primera frase %@ · respuesta completa %@ (%lu frases)",
-               self.listenDuration, kSilenceAfterTalk, since(self.firstTextAt), since(self.firstSentenceAt),
+               self.listenDuration, self.lastSilence ?: kSilenceAfterTalk, since(self.firstTextAt), since(self.firstSentenceAt),
                since([NSDate date]), (unsigned long)self.streamSentences]];
 }
 

@@ -6,9 +6,19 @@
 
 NSString * const ClaudeStreamErrorDomain = @"ClaudeStreamErrorDomain";
 
+@class ClaudeStream;
+
+/// Una sola sesión para todas las llamadas: reutiliza la conexión segura con la API (se ahorra
+/// el "saludo" TLS de cada respuesta). Reparte los avisos de cada tarea a su ClaudeStream.
+@interface ClaudeStreamRouter : NSObject <NSURLSessionDataDelegate>
+@property (nonatomic, strong) NSURLSession *session;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, ClaudeStream *> *streams;  // solo en el hilo principal
++ (instancetype)shared;
+@end
+
 @interface ClaudeStream () <NSURLSessionDataDelegate>
 @property (nonatomic, strong) NSURLRequest *request;
-@property (nonatomic, strong, nullable) NSURLSession *session;
+@property (nonatomic, strong, nullable) NSURLSessionDataTask *task;
 @property (nonatomic, assign) BOOL cancelled;
 @property (nonatomic, assign) BOOL finished;
 @property (nonatomic, assign) NSInteger status;
@@ -41,12 +51,17 @@ NSString * const ClaudeStreamErrorDomain = @"ClaudeStreamErrorDomain";
     return self;
 }
 
++ (NSURLSession *)sharedSession {
+    return [ClaudeStreamRouter shared].session;
+}
+
 - (void)start {
-    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
-    cfg.timeoutIntervalForRequest = self.request.timeoutInterval;  // tiempo máximo sin recibir datos
-    // Los handlers se llaman en el hilo principal, igual que el resto de ClaudeBridge.
-    self.session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:[NSOperationQueue mainQueue]];
-    [[self.session dataTaskWithRequest:self.request] resume];
+    NSAssert([NSThread isMainThread], @"ClaudeStream se usa desde el hilo principal");
+    ClaudeStreamRouter *router = [ClaudeStreamRouter shared];
+    // El tiempo máximo sin recibir datos es el timeoutInterval de la petición.
+    self.task = [router.session dataTaskWithRequest:self.request];
+    router.streams[@(self.task.taskIdentifier)] = self;
+    [self.task resume];
 }
 
 - (void)cancel {
@@ -55,8 +70,11 @@ NSString * const ClaudeStreamErrorDomain = @"ClaudeStreamErrorDomain";
     self.blockStartHandler = nil;
     self.logHandler = nil;
     self.completion = nil;
-    [self.session invalidateAndCancel];
-    self.session = nil;
+    if (self.task) {
+        [[ClaudeStreamRouter shared].streams removeObjectForKey:@(self.task.taskIdentifier)];
+        [self.task cancel];
+        self.task = nil;
+    }
 }
 
 - (void)log:(NSString *)line {
@@ -83,8 +101,7 @@ didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSe
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-    [session finishTasksAndInvalidate];   // la sesión retiene a su delegado hasta invalidarla
-    if (self.session == session) self.session = nil;
+    self.task = nil;
     if (self.cancelled || self.finished) return;
     self.finished = YES;
 
@@ -288,6 +305,51 @@ didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSe
     } else if (![type isEqualToString:@"ping"]) {
         [self logUnknown:type.length ? type : @"evento sin tipo"];
     }
+}
+
+@end
+
+#pragma mark - Sesión compartida
+
+@implementation ClaudeStreamRouter
+
++ (instancetype)shared {
+    static ClaudeStreamRouter *router;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ router = [[ClaudeStreamRouter alloc] init]; });
+    return router;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _streams = [NSMutableDictionary dictionary];
+        NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+        cfg.HTTPMaximumConnectionsPerHost = 4;
+        // Los avisos llegan en el hilo principal, igual que el resto de ClaudeBridge.
+        _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:[NSOperationQueue mainQueue]];
+    }
+    return self;
+}
+
+- (ClaudeStream *)streamFor:(NSURLSessionTask *)task {
+    return self.streams[@(task.taskIdentifier)];
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask
+didReceiveResponse:(NSURLResponse *)response completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler {
+    ClaudeStream *stream = [self streamFor:dataTask];
+    if (stream) [stream URLSession:session dataTask:dataTask didReceiveResponse:response completionHandler:completionHandler];
+    else completionHandler(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask didReceiveData:(NSData *)data {
+    [[self streamFor:dataTask] URLSession:session dataTask:dataTask didReceiveData:data];
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    ClaudeStream *stream = [self streamFor:task];
+    [self.streams removeObjectForKey:@(task.taskIdentifier)];
+    [stream URLSession:session task:task didCompleteWithError:error];
 }
 
 @end
