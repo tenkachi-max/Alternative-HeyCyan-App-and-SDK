@@ -97,6 +97,7 @@ struct SettingsView: View {
                         row("antenna.radiowaves.left.and.right", glasses.connected ? "Vincular otros lentes" : "Buscar y vincular lentes")
                     }
                     NavigationLink(destination: EventLogView()) { row("list.bullet.rectangle", "Eventos de los lentes", detail: "\(glasses.eventLog.count)") }
+                    NavigationLink(destination: AudioProbeView()) { row("waveform.badge.magnifyingglass", "Prueba: ¿la voz llega como datos?") }
                     Button { showTools = true } label: { row("wrench.and.screwdriver", "Herramientas avanzadas") }
                     Button(role: .destructive) { confirmUnbind = true } label: { rowLabel("xmark.circle", "Desvincular lentes", tint: .red) }
                 }
@@ -309,6 +310,56 @@ struct AudioSettingsView: View {
 }
 
 // MARK: - Registro de eventos
+
+// MARK: - Prueba de audio por datos
+
+struct AudioProbeView: View {
+    @State private var running = false
+    @State private var step = ""
+    @State private var secondsLeft = 0
+    @State private var report = ""
+
+    var body: some View {
+        List {
+            Section(footer: Text("Revisa si los lentes pueden mandar tu voz como datos, igual que lo hace la app HeyCyan. Si es así, el asistente podría funcionar con la app cerrada y sin pasar los lentes a modo llamada. Dura unos 30 segundos. Ten los lentes puestos y conectados.")) {
+                if running {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(step).font(.system(size: 20, weight: .semibold))
+                        Text("\(secondsLeft) s").font(.system(size: 40, weight: .bold, design: .rounded)).foregroundColor(Theme.accent)
+                    }
+                    .padding(.vertical, 8)
+                    Button(role: .destructive) { AudioProbe.shared().cancel() } label: { Label("Cancelar", systemImage: "xmark.circle") }
+                } else {
+                    Button {
+                        report = ""
+                        running = true
+                        AudioProbe.shared().start(progress: { s, left in
+                            step = s
+                            secondsLeft = left
+                        }, completion: { text in
+                            report = text
+                            running = false
+                        })
+                    } label: { Label("Empezar la prueba", systemImage: "play.circle.fill") }
+                }
+            }
+            if !report.isEmpty {
+                Section(header: Text("Informe (también queda en Eventos de los lentes)")) {
+                    Button { UIPasteboard.general.string = report } label: { Label("Copiar el informe", systemImage: "doc.on.doc") }
+                    Text(report).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                }
+            }
+            Section(header: Text("Otra pista")) {
+                Text("En el iPhone, abre Ajustes → General → Información y baja hasta el final. Si aparecen los lentes como accesorio, usan el canal iAP2 (el mismo tipo de canal que usan los lentes de Meta). Sácale una captura.")
+                    .font(.system(size: 14))
+                    .foregroundColor(Theme.textSecondary)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Prueba de audio")
+        .onDisappear { if running { AudioProbe.shared().cancel() } }
+    }
+}
 
 struct EventLogView: View {
     @EnvironmentObject var glasses: GlassesModel

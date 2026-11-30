@@ -12,3 +12,4 @@
 #import "ClaudeBridge.h"
 #import "ClaudeTools.h"
 #import "LensSpeechPlayer.h"
+#import "AudioProbe.h"
