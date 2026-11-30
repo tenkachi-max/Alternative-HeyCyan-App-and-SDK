@@ -146,7 +146,7 @@ están en Objective-C.
   5 llega **576×432 (~40 KB)** en vez de 512×384 (~30 KB): mejora modesta. Para fotos grandes
   está la Foto HD por Wi-Fi. Falta saber si afecta a la foto del gesto (index 2).
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
-  si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 9 s,
+  si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 12 s,
   `waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
 
 ### Audio (importante)
@@ -173,6 +173,9 @@ están en Objective-C.
   pensando, hablando o en la ventana de "¿algo más?") lo corta todo, borra el contexto y suena un
   bip de bajada (`endConversationFromButton`); si está libre, empieza una conversación nueva.
   Mientras se espera la foto del gesto, el botón se ignora (el usuario suele apretarlo justo después).
+  **Ojo:** con la doble pulsación de captura, los lentes mandan solos un "botón de voz" (tipo 3)
+  justo al terminar de enviar la foto. Se ignora todo botón de voz que llegue menos de 4 s después
+  de recibir una foto (`lastImageAt`); si no, cortaba la conversación de la foto.
 - Ajustes del asistente están en **Ajustes → Asistente** (no "IA"): Memoria, Bip para hablar, etc.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
@@ -223,7 +226,9 @@ están en Objective-C.
      frase lista en X s".
 2. ~~**Voz en la nube** (ElevenLabs u OpenAI TTS).~~ Descartada por el usuario: se quedó con la
    voz del iPhone. No retomarla salvo que lo pida.
-3. ~~**Memoria personal.**~~ Hecha (falta que el usuario la pruebe). "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
+3. ~~**Memoria personal.**~~ Hecha y probada. Regla del prompt: "recuerda que…" va SIEMPRE a
+   `guardar_memoria` y, si es algo con fecha u hora, también a `crear_recordatorio` (antes a veces
+   iba solo a Recordatorios y después no se encontraba en la memoria). "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
    - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
      `Documents/memoria.json`.
    - Pantalla en Ajustes para ver y borrar.

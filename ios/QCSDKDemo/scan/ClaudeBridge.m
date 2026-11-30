@@ -377,6 +377,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self log:@"Botón de voz mientras llega la foto: se escucha apenas llegue"];
             return;
         }
+        // Con la doble pulsación de captura, los lentes mandan solos un "botón de voz" justo al
+        // terminar de enviar la foto: no es la persona apretando, así que no corta nada.
+        if (self.lastImageAt && [[NSDate date] timeIntervalSinceDate:self.lastImageAt] < 4.0) {
+            [self log:@"Botón de voz automático después de la foto: se ignora"];
+            return;
+        }
         if (self.busy) {
             [self endConversationFromButton];
             return;
@@ -572,11 +578,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self log:@"Foto en camino: se espera antes de escuchar"];
     [self.photoWaitTimer invalidate];
     __weak typeof(self) weakSelf = self;
-    self.photoWaitTimer = [NSTimer scheduledTimerWithTimeInterval:9.0 repeats:NO block:^(NSTimer *timer) {
+    self.photoWaitTimer = [NSTimer scheduledTimerWithTimeInterval:12.0 repeats:NO block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || !self.waitingPhotoToListen) return;
         self.waitingPhotoToListen = NO;
-        [self log:@"La foto no llegó en 9 s: se escucha igual"];
+        [self log:@"La foto no llegó en 12 s: se escucha igual"];
         [self promptThenListen];
     }];
 }
@@ -1040,12 +1046,14 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "Si la foto llega dañada (franjas o colores cruzados), dilo en una frase y pide repetirla. "
              "Herramientas: tienes búsqueda web para datos actuales (clima, noticias, precios, horarios, fichas técnicas, normas); "
              "úsala en vez de decir que no tienes acceso a la información. "
-             "Si la persona dice anota, apunta, guarda o recuérdame, usa crear_recordatorio. "
+             "Si la persona dice anota, apunta o recuérdame (que le avises algo), usa crear_recordatorio. "
              "Si ese recordatorio tiene fecha u hora, después de crearlo pregúntale en una frase corta si también quiere agregarlo al calendario; "
              "si responde que sí, usa crear_evento_calendario. Si pide directamente agendar algo, usa crear_evento_calendario. "
              "Para preguntas como dónde hay algo cerca o cuál es la dirección más cercana, usa buscar_lugares_cercanos, "
              "di el más cercano con su dirección y distancia, y ofrece abrir la ruta; si acepta, usa abrir_ruta. "
-             "Tienes una memoria personal que se guarda en el iPhone: si la persona dice recuerda que, acuérdate o no olvides, usa guardar_memoria "
+             "Tienes una memoria personal que se guarda en el iPhone: si la persona dice recuerda que, acuérdate, no olvides o guarda que, usa SIEMPRE guardar_memoria; "
+             "si además es algo que hay que hacer en una fecha u hora, crea también el recordatorio con crear_recordatorio, "
+             "y dilo en una frase (lo guardé en tu memoria y te dejé un recordatorio). Cuando pregunte por algo que te pidió recordar y no esté en la memoria, búscalo con buscar_memoria "
              "y confirma en una frase corta qué guardaste. Si pregunta algo que te pidió recordar (dónde estacioné, dónde dejé algo), responde con la memoria, "
              "diciendo también cuándo lo guardó si sirve. Si dice olvida o borra algo, usa borrar_memoria. "
              "Después de responder, el micrófono queda abierto unos segundos, así que la persona puede contestarte directamente. "
