@@ -104,7 +104,9 @@ están en Objective-C.
   El respaldo solo pide otra foto si la transferencia está detenida (nunca a mitad de una).
 - Confirmado por el usuario: con el micrófono de los lentes (perfil de llamada, HFP) las fotos
   tardan bastante más en llegar; con el micrófono del iPhone llegan casi al instante.
-- **Voz como datos (confirmado, implementado en `GlassesVoiceStream`).** iOS no deja *empezar* a grabar el micrófono
+- **Voz como datos (confirmado, implementado en `GlassesVoiceStream` y probado por el usuario:
+  funciona con la app cerrada y con el teléfono bloqueado, sin punto naranja; también las
+  herramientas en segundo plano).** iOS no deja *empezar* a grabar el micrófono
   (ni el de los lentes por HFP) con la app en segundo plano (error `what`, 2003329396). La app
   HeyCyan funciona igual con la app cerrada y sin punto naranja. La prueba `AudioProbe` (Ajustes →
   Lentes → "Prueba: ¿la voz llega como datos?") mostró que, con `setDeviceMode:
@@ -167,9 +169,15 @@ están en Objective-C.
 - Antes de usar una API o un modelo que no esté aquí, revisa la documentación actual
   (https://docs.claude.com).
 
+## Pendiente de diagnóstico
+
+- Los lentes hacen un pitido ("turul, turul") cada cierto rato desde que se empezaron a usar
+  con esta app. Causa desconocida. El registro anota conexiones/desconexiones ("Lentes …
+  (Bluetooth)") y cambios de salida de audio para cruzarlos con la hora del pitido.
+
 ## Funciones pendientes (en este orden)
 
-1. ~~**Hablar mientras Claude escribe (streaming).**~~ Hecho (falta que el usuario lo pruebe).
+1. ~~**Hablar mientras Claude escribe (streaming).**~~ Hecho y probado por el usuario.
    - `ClaudeBridge` corta el texto en frases (`takeSentences`: . ! ? … seguido de espacio, o salto
      de línea; respeta abreviaturas como "Sr." y números como "3.5") y las encola apenas están.
    - Si se corta antes de que llegue texto: reintenta igual que antes. Si el problema es el
