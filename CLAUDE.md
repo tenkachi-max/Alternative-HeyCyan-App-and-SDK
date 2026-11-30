@@ -166,6 +166,11 @@ están en Objective-C.
   (el botón funcionaba para "Te escucho" pero el micrófono fallaba con !int). Por eso, en segundo
   plano `activateCategory:` pide de entrada la sesión mezclable y, si ya está igual, no la cambia.
   Si aun así no se puede escuchar en segundo plano, lo dice en voz alta en vez de quedarse callada.
+- **Botón de voz de los lentes** (`askWithoutImage`): si el asistente está activo (escuchando,
+  pensando, hablando o en la ventana de "¿algo más?") lo corta todo, borra el contexto y suena un
+  bip de bajada (`endConversationFromButton`); si está libre, empieza una conversación nueva.
+  Mientras se espera la foto del gesto, el botón se ignora (el usuario suele apretarlo justo después).
+- Ajustes del asistente están en **Ajustes → Asistente** (no "IA"): Memoria, Bip para hablar, etc.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
   voz viejos. Si un estado puede quedar abierto, agrega un temporizador de seguridad: "se quedó

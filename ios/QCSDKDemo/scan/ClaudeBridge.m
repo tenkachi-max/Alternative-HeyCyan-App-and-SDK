@@ -96,6 +96,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 // Bip para avisar que ya escucha.
 @property (nonatomic, strong) AVAudioEngine *cueEngine;
 @property (nonatomic, strong) AVAudioPlayerNode *cueNode;
+@property (nonatomic, assign) BOOL endingConversation;   // sonando el aviso de "conversación terminada"
 // Rendimiento: tiempos por etapa y compatibilidad con la API.
 @property (nonatomic, strong) NSDate *listenStartedAt;
 @property (nonatomic, assign) NSTimeInterval listenDuration;
@@ -366,11 +367,53 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     });
 }
 
+/// Botón de voz de los lentes: si el asistente está activo (escuchando, pensando o hablando) lo
+/// corta y termina la conversación; si está libre, empieza una conversación nueva.
 - (void)askWithoutImage {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.suspended) return;
+        if (self.suspended || self.endingConversation) return;
+        if (self.waitingPhotoToListen) {
+            // Foto del gesto en camino: la pregunta se escucha apenas llegue (no se corta).
+            [self log:@"Botón de voz mientras llega la foto: se escucha apenas llegue"];
+            return;
+        }
+        if (self.busy) {
+            [self endConversationFromButton];
+            return;
+        }
         [self startQuestionWithImage:nil];
     });
+}
+
+- (void)endConversationFromButton {
+    [self log:@"Botón de voz: se corta y termina la conversación"];
+    if (self.listening) {
+        self.pendingImage = nil;
+        self.transcript = @"";
+        [self cancelListening];
+    }
+    self.listenAfterSpeech = NO;
+    self.followUpAfterSpeech = NO;
+    self.queuedImage = nil;
+    self.waitingForImage = NO;
+    [self.waitTimer invalidate]; self.waitTimer = nil;
+    [self cancelPhotoWait];
+    self.requestToken++;   // la respuesta en curso se descarta
+    [self.activeStream cancel];
+    self.activeStream = nil;
+    if (self.talking || self.streamingSpeech) [self stopTalking];
+    else [self haltVoice];
+    // La próxima vez empieza una conversación nueva (sin el contexto anterior).
+    [self.history removeAllObjects];
+    // Dos tonos de bajada para confirmar que se cortó.
+    self.endingConversation = YES;
+    [self configureAudioSessionForSpeaking];
+    NSUInteger t = self.speechToken;
+    [self playTones:@[@1320, @880] leadIn:([ClaudeBridge noProfileSwitch] ? 0.1 : 0.3) completion:^(BOOL played) {
+        self.endingConversation = NO;
+        if (t != self.speechToken) return;
+        [self finishWithStatus:@"Conversación terminada"];
+    }];
 }
 
 - (void)askText:(NSString *)text image:(NSData *)image speak:(BOOL)speak {
@@ -563,8 +606,13 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }];
 }
 
-/// Dos tonos cortos (unos 0,25 s). completion(NO) si no se pudo reproducir.
+/// Dos tonos cortos de subida (unos 0,25 s). completion(NO) si no se pudo reproducir.
 - (void)playCueWithLeadIn:(NSTimeInterval)leadIn completion:(void (^)(BOOL played))completion {
+    [self playTones:@[@880, @1320] leadIn:leadIn completion:completion];
+}
+
+/// Dos tonos cortos con las frecuencias dadas.
+- (void)playTones:(NSArray<NSNumber *> *)hz leadIn:(NSTimeInterval)leadIn completion:(void (^)(BOOL played))completion {
     [self stopCue];
     double rate = 24000;
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
@@ -584,8 +632,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             out[start + i] = (float)(0.35 * env * sin(2 * M_PI * hz * i / rate));
         }
     };
-    tone(lead, tone1, 880);
-    tone(lead + tone1 + gap, tone2, 1320);
+    tone(lead, tone1, hz.count > 0 ? hz[0].doubleValue : 880);
+    tone(lead + tone1 + gap, tone2, hz.count > 1 ? hz[1].doubleValue : 1320);
 
     AVAudioEngine *engine = [[AVAudioEngine alloc] init];
     AVAudioPlayerNode *node = [[AVAudioPlayerNode alloc] init];
