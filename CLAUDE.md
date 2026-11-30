@@ -200,7 +200,7 @@ están en Objective-C.
   1 min desde la última llamada, `prewarmForImage:` manda un `max_tokens: 0` (mismo modelo, tools,
   system y effort; sin `cache_control` en el mensaje de relleno) que abre la conexión y escribe la
   caché ("Precalentado en X s" en el registro). La pausa que cierra la pregunta es 1,2 s con 4
-  palabras o más y 1,6 s con menos.
+  palabras o más y 1,6 s con menos. Probado: con el precalentado, primer texto de Claude en 0,6 s.
 - El registro anota por vuelta los tokens y la caché ("Vuelta N: entrada … (caché leída …)") y
   por pregunta los tiempos ("Tiempos: escuchar … · primer texto … · primera frase …").
   El bucle maneja `tool_use` y `pause_turn` (máximo 8 vueltas) y reintenta errores 429, 5xx, 529
@@ -218,7 +218,12 @@ están en Objective-C.
 Ajustes → Lentes → "Probar funciones de los lentes" (`-[GlassesHub runFeatureTest:completion:]`):
 hacer sonar (`FindDevice`), palabra de activación (`setVoiceWakeup`), detección de uso
 (`setWearingDetection`), volumen (`getVolume`/`setVolume`), aviso de IA (`setAISpeekModel`),
-versión y configuración. Falta que el usuario cuente qué hace cada una en sus BV200.
+versión y configuración. **Resultado (probado):** solo funciona la **palabra de activación
+"Hey Cyan"** (los lentes avisan tipo 3 = botón de voz al escucharla); quedó como interruptor en
+Ajustes → Lentes (`fetchVoiceWakeup`/`setVoiceWakeupOn:`, el estado lo guardan los lentes). Hacer
+sonar, detección de uso, volumen y aviso de IA responden "ok" pero no tienen efecto perceptible.
+Versión probada: hardware A02BV_1.00.33_260511, firmware A02BV_V1.0. Aparecen reportes tipo 18
+(value 1) y tipo 12 sin significado conocido.
 
 ## Pendiente de diagnóstico
 

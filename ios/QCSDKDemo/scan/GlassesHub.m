@@ -316,6 +316,27 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }];
 }
 
+#pragma mark - Palabra de activación ("Hey Cyan")
+
+- (void)fetchVoiceWakeup:(void (^)(NSInteger))completion {
+    if (self.state != QCStateConnected) { completion(-1); return; }
+    [QCSDKCmdCreator getVoiceWakeupWithFinished:^(BOOL success, NSError *error, id result) {
+        NSInteger state = -1;
+        if (success && [result respondsToSelector:@selector(integerValue)]) state = [result integerValue] ? 1 : 0;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(state); });
+    }];
+}
+
+- (void)setVoiceWakeupOn:(BOOL)on completion:(void (^)(BOOL))completion {
+    if (self.state != QCStateConnected) { completion(NO); return; }
+    [QCSDKCmdCreator setVoiceWakeup:on finished:^(BOOL success, NSError *error, id result) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self addLog:[NSString stringWithFormat:@"\"Hey Cyan\" %@: %@", on ? @"activado" : @"desactivado", success ? @"listo" : @"falló"]];
+            completion(success);
+        });
+    }];
+}
+
 #pragma mark - Probar funciones de los lentes
 
 - (NSString *)describe:(id)result {

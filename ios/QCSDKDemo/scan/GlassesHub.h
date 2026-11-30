@@ -49,6 +49,11 @@ extern NSString * const GlassesHubDidChangeNotification;
 - (void)refreshBattery;
 /// Pide a los lentes una foto de IA (igual que el gesto de los lentes).
 - (void)takeAIPhoto;
+/// Palabra de activación de los lentes ("Hey Cyan"): los lentes la escuchan solos y avisan como si
+/// se apretara el botón de voz. state: 1 activa, 0 apagada, -1 no se sabe (sin conexión o sin respuesta).
+- (void)fetchVoiceWakeup:(void (^)(NSInteger state))completion NS_SWIFT_NAME(fetchVoiceWakeup(completion:));
+- (void)setVoiceWakeupOn:(BOOL)on completion:(void (^)(BOOL ok))completion NS_SWIFT_NAME(setVoiceWakeup(on:completion:));
+
 /// Prueba una función de los lentes (para descubrir qué hace cada una en estos lentes).
 /// name: sonar, activacion_estado, activacion_on, activacion_off, uso_estado, uso_on, uso_off,
 /// volumen, volumen_subir, volumen_bajar, ia_pensando, ia_hablando, ia_detener, config, version.

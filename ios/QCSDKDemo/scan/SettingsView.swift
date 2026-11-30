@@ -21,6 +21,9 @@ struct SettingsView: View {
     @State private var followUp = ClaudeBridge.continueListening()
     @State private var streaming = ClaudeBridge.streamingEnabled()
     @State private var beepCue = ClaudeBridge.beepCue()
+    @State private var wakeWord = false
+    @State private var wakeWordKnown = false
+    @State private var wakeWordBusy = false
     @State private var hasKey = ClaudeBridge.apiKey() != nil
 
     private let models: [(String, String, String)] = [
@@ -107,6 +110,19 @@ struct SettingsView: View {
                         row("camera.aperture", "Calidad de la foto de IA", detail: PhotoQualityView.name(GlassesHub.aiPhotoQuality))
                     }
                     NavigationLink(destination: EventLogView()) { row("list.bullet.rectangle", "Eventos de los lentes", detail: "\(glasses.eventLog.count)") }
+                    Toggle(isOn: Binding(get: { wakeWord }, set: { on in
+                        wakeWordBusy = true
+                        glasses.hub.setVoiceWakeup(on: on) { ok in
+                            wakeWordBusy = false
+                            if ok { wakeWord = on }
+                        }
+                    })) {
+                        rowLabel("waveform.and.mic", wakeWordKnown ? "Activar con \"Hey Cyan\"" : "Activar con \"Hey Cyan\" (conecta los lentes)")
+                    }
+                    .tint(Theme.accent)
+                    .disabled(!glasses.connected || !wakeWordKnown || wakeWordBusy)
+                    .onAppear { loadWakeWord() }
+                    .onChange(of: glasses.state) { _ in loadWakeWord() }
                     NavigationLink(destination: GlassesFeaturesView()) { row("sparkles", "Probar funciones de los lentes") }
                     NavigationLink(destination: AudioProbeView()) { row("waveform.badge.magnifyingglass", "Prueba: ¿la voz llega como datos?") }
                     Button { showTools = true } label: { row("wrench.and.screwdriver", "Herramientas avanzadas") }
@@ -174,6 +190,17 @@ struct SettingsView: View {
 }
 
 // MARK: - Clave de API
+
+extension SettingsView {
+    /// Lee de los lentes si "Hey Cyan" está activo (lo guardan ellos, no la app).
+    func loadWakeWord() {
+        guard glasses.connected else { wakeWordKnown = false; return }
+        glasses.hub.fetchVoiceWakeup { state in
+            wakeWordKnown = state >= 0
+            wakeWord = state == 1
+        }
+    }
+}
 
 struct ApiKeySheet: View {
     @Environment(\.presentationMode) private var presentationMode
