@@ -102,6 +102,15 @@ están en Objective-C.
   El respaldo solo pide otra foto si la transferencia está detenida (nunca a mitad de una).
 - Confirmado por el usuario: con el micrófono de los lentes (perfil de llamada, HFP) las fotos
   tardan bastante más en llegar; con el micrófono del iPhone llegan casi al instante.
+- **Voz como datos (en investigación, muy prometedor).** iOS no deja *empezar* a grabar el micrófono
+  (ni el de los lentes por HFP) con la app en segundo plano (error `what`, 2003329396). La app
+  HeyCyan funciona igual con la app cerrada y sin punto naranja. La prueba `AudioProbe` (Ajustes →
+  Lentes → "Prueba: ¿la voz llega como datos?") mostró que, con `setDeviceMode:
+  QCOperatorDeviceModeSpeechRecognition`, los lentes mandan ~1.300 bytes/s por la característica
+  BLE `DE5BF729-D711-4E47-AF26-65E3012A5DC7` (servicio `DE5BF728-…`), paquetes de hasta 46 bytes
+  que empiezan con `bc` (cabecera: `bc`, comando, largo de 2 bytes, CRC de 2 bytes). Sospecha:
+  6 bytes de cabecera + 40 bytes de Opus (como otros lentes con chip JieLi: Opus 16 kHz mono,
+  20 ms). No hay iAP2 visible. Los lentes de Meta usan iAP2 (`com.meta.ar.wearable`).
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
