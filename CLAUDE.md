@@ -80,6 +80,7 @@ están en Objective-C.
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
 | `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
+| `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
@@ -234,7 +235,11 @@ están en Objective-C.
    - Pantalla en Ajustes para ver y borrar.
    - Si se inyectan memorias en el prompt, ponerlas en un bloque de `system` **después** del
      bloque en caché.
-4. **"¿Dónde dejé mis lentes?"**
+4. ~~**"¿Dónde dejé mis lentes?"**~~ Hecha (falta que el usuario la pruebe): `GlassesLocator`
+   (al pasar de conectado a otro estado que no sea "sin vincular", pide la ubicación 15 s; si no
+   llega usa la última conocida de menos de 1 h; guarda en `NSUserDefaults` `GlassesLastSeen` con
+   dirección por geocodificación inversa). Tarjeta con mapa en Dispositivos (solo con los lentes
+   desconectados) y herramienta `ubicacion_lentes` para la IA.
    - Al desconectarse (`didState` ≠ conectado), guardar la ubicación y la hora. Mostrarlas en
      Dispositivos con un mapa y un botón de ruta.
    - Limitación: con permiso "Al usar la app", iOS puede no entregar la ubicación en segundo

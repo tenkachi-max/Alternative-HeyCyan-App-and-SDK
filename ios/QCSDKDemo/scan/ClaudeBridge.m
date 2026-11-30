@@ -1056,6 +1056,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "y confirma en una frase corta qué guardaste (por ejemplo: lo guardé en tu memoria y te dejé un recordatorio). "
              "Si pregunta algo que te pidió recordar (dónde estacioné, dónde dejé algo), responde con la memoria, diciendo también cuándo lo guardó si sirve; "
              "si no está en la lista de la memoria, búscalo con buscar_memoria. Si dice olvida o borra algo, usa borrar_memoria. "
+             "Si pregunta dónde dejó sus lentes, usa ubicacion_lentes: di cuándo y cerca de dónde se desconectaron, y ofrece la ruta (abrir_ruta con las coordenadas). "
              "Después de responder, el micrófono queda abierto unos segundos, así que la persona puede contestarte directamente. "
              "Responde en español de Chile como un experto que habla con confianza: entrega información concreta y útil "
              "(nombres exactos, modelos, versiones, cifras, precios aproximados en pesos chilenos, pasos a seguir), no generalidades. "

@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import MapKit
 
 struct DevicesView: View {
     @EnvironmentObject var router: AppRouter
@@ -12,6 +13,7 @@ struct DevicesView: View {
     @EnvironmentObject var gallery: GalleryStore
     @EnvironmentObject var expiry: ExpiryReminder
 
+    @StateObject private var lastSeen = LastSeenModel()
     @State private var showScan = false
     @State private var appeared = false
     @State private var glow = false
@@ -22,6 +24,7 @@ struct DevicesView: View {
                 VStack(spacing: 22) {
                     if expiry.shouldWarn { ExpiryBanner() }
                     hero
+                    if !glasses.connected, let seen = lastSeen.place { lastSeenCard(seen) }
                     if !assistant.status.isEmpty { statusCapsule }
                     quickActions
                     capture
@@ -84,6 +87,47 @@ struct DevicesView: View {
         }
         .frame(maxWidth: .infinity)
         .card(padding: 20)
+    }
+
+    // MARK: ¿Dónde dejé mis lentes?
+
+    private func lastSeenCard(_ seen: LastSeenModel.Place) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "¿Dónde dejé mis lentes?")
+            VStack(alignment: .leading, spacing: 10) {
+                Map(coordinateRegion: .constant(MKCoordinateRegion(center: seen.coordinate,
+                                                                   latitudinalMeters: 350, longitudinalMeters: 350)),
+                    interactionModes: [],
+                    annotationItems: [seen]) { place in
+                    MapMarker(coordinate: place.coordinate, tint: .cyan)
+                }
+                .frame(height: 170)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .allowsHitTesting(false)
+
+                Text("Se desconectaron \(seen.whenText)").font(.system(size: 16, weight: .semibold))
+                if let address = seen.address {
+                    Text("Cerca de \(address)").font(.system(size: 14)).foregroundColor(Theme.textSecondary)
+                }
+                Text(seen.precisionText).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+
+                Button {
+                    let url = URL(string: "https://maps.apple.com/?daddr=\(seen.coordinate.latitude),\(seen.coordinate.longitude)&dirflg=w")!
+                    UIApplication.shared.open(url)
+                } label: { Label("Cómo llegar", systemImage: "figure.walk") }
+                .buttonStyle(PillButtonStyle())
+
+                if !lastSeen.hasAlways {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    } label: {
+                        Text("Para que funcione también con la app cerrada, permite la ubicación \"Siempre\" (toca aquí → Ubicación → Siempre).")
+                            .font(.system(size: 13)).foregroundColor(.orange).multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .card(padding: 14)
+        }
     }
 
     private var statusCapsule: some View {
@@ -260,5 +304,54 @@ struct CaptureButton: View {
             .overlay(RoundedRectangle(cornerRadius: 22).stroke(active ? Color.red.opacity(0.7) : .clear, lineWidth: 2))
         }
         .buttonStyle(ScaleButtonStyle())
+    }
+}
+
+// MARK: - Último lugar de los lentes
+
+final class LastSeenModel: ObservableObject {
+    struct Place: Identifiable {
+        let id = UUID()
+        let coordinate: CLLocationCoordinate2D
+        let precision: Double
+        let date: Date
+        let address: String?
+        let oldMinutes: Int
+        var whenText: String { GlassesLocator.shared().whenText(date) }
+        var precisionText: String {
+            var text = "Precisión: unos \(Int(precision)) metros"
+            if oldMinutes > 2 { text += " · ubicación de \(oldMinutes) min antes" }
+            return text
+        }
+    }
+
+    @Published var place: Place?
+    @Published var hasAlways = false
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        reload()
+        observers.append(NotificationCenter.default.addObserver(forName: NSNotification.Name.GlassesLocatorChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.reload()
+        })
+        // Al volver a la app se actualiza el "hace X min" y el permiso.
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.reload()
+        })
+    }
+
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+
+    func reload() {
+        let locator = GlassesLocator.shared()
+        hasAlways = locator.hasAlwaysPermission
+        guard let seen = locator.lastSeen,
+              let lat = seen["lat"] as? Double, let lon = seen["lon"] as? Double,
+              let date = seen["fecha"] as? Date else { place = nil; return }
+        place = Place(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                      precision: seen["precision"] as? Double ?? 0,
+                      date: date,
+                      address: seen["direccion"] as? String,
+                      oldMinutes: Int((seen["edad"] as? Double ?? 0) / 60))
     }
 }

@@ -4,6 +4,7 @@
 
 #import "GlassesHub.h"
 #import "ClaudeBridge.h"
+#import "GlassesLocator.h"
 #import <QCSDK/QCSDKManager.h>
 #import <QCSDK/QCSDKCmdCreator.h>
 #import <CoreBluetooth/CoreBluetooth.h>
@@ -473,6 +474,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
 - (void)didState:(QCState)state {
     BOOL becameConnected = (state == QCStateConnected && self.state != QCStateConnected);
+    // Se alejaron o se apagaron: guardar dónde quedaron (no cuando se desvinculan a propósito).
+    if (self.state == QCStateConnected && state != QCStateConnected && state != QCStateUnbind) {
+        [[GlassesLocator shared] glassesDisconnected];
+    }
     if (state != self.state) {
         NSString *name = @{ @(QCStateUnbind): @"sin vincular", @(QCStateConnecting): @"conectando…",
                             @(QCStateConnected): @"conectados", @(QCStateDisconnecting): @"desconectando…",
