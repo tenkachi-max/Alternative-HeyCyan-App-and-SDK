@@ -138,7 +138,12 @@ están en Objective-C.
   oficial manda `02 01 06 <q> <q>` (q de 0 "instantánea" a 5 "detallada"; por defecto 4) y luego
   el disparo `02 01 01` (según el proyecto original para Android). `GlassesHub.aiPhotoQuality`
   (-1 = como antes) lo hace con comandos propios; si en 4 s no llega "foto lista", vuelve al SDK.
-  Falta confirmar con el usuario qué resolución llega y si afecta también a la foto del gesto.
+  **Probado:** los lentes lo aceptan (responden `02 01 06 ff ff` y `02 01 01 00 06`). Con calidad
+  5 llega **576×432 (~40 KB)** en vez de 512×384 (~30 KB): mejora modesta. Para fotos grandes
+  está la Foto HD por Wi-Fi. Falta saber si afecta a la foto del gesto (index 2).
+- **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
+  si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 9 s,
+  `waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
 
 ### Audio (importante)
 

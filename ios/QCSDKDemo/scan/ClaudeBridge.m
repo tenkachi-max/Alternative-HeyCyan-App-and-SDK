@@ -89,6 +89,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, copy) NSString *lastLoggedRoute;
 @property (nonatomic, assign) BOOL listeningByData;   // escuchando la voz de los lentes como datos
 @property (nonatomic, assign) BOOL dataMicFailed;     // falló en esta pregunta: usar el micrófono
+@property (nonatomic, assign) BOOL waitingPhotoToListen;  // foto en camino: se escucha cuando llegue
+@property (nonatomic, strong) NSTimer *photoWaitTimer;
+@property (nonatomic, strong) NSDate *photoWaitStarted;
 @end
 
 @implementation ClaudeBridge
@@ -412,6 +415,17 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)startQuestionWithImage:(NSData *)imageData {
+    if (self.waitingPhotoToListen) {
+        if (imageData) {
+            [self cancelPhotoWait];
+            self.pendingImage = imageData;
+            [self log:[NSString stringWithFormat:@"Foto recibida en %.1f s: ahora te escucho",
+                       [[NSDate date] timeIntervalSinceDate:self.photoWaitStarted]]];
+            [self speak:@"Te escucho" thenListen:YES followUp:NO];
+        }
+        // El botón de voz no interrumpe la espera: la pregunta se escucha apenas llegue la foto.
+        return;
+    }
     if (self.waitingForImage && imageData) {
         // Ya hiciste la pregunta y solo faltaba la foto: enviar ahora.
         self.waitingForImage = NO;
@@ -475,8 +489,36 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self speak:@"Necesito permiso de micrófono y de reconocimiento de voz. Revísalo en Ajustes." thenListen:NO followUp:NO];
             return;
         }
+        // Con la voz por datos, los lentes no pueden mandar la foto y la voz a la vez: si la foto
+        // viene en camino, esperarla antes de escuchar (si no, se corta y hay que pedir otra).
+        if (!self.pendingImage && self.expectingImage && [self listenByData]) {
+            [self waitForPhotoThenListen];
+            return;
+        }
         [self speak:@"Te escucho" thenListen:YES followUp:NO];
     }];
+}
+
+- (void)waitForPhotoThenListen {
+    self.waitingPhotoToListen = YES;
+    self.photoWaitStarted = [NSDate date];
+    [self setStatus:@"Recibiendo la foto de los lentes…"];
+    [self log:@"Foto en camino: se espera antes de escuchar"];
+    [self.photoWaitTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.photoWaitTimer = [NSTimer scheduledTimerWithTimeInterval:9.0 repeats:NO block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.waitingPhotoToListen) return;
+        self.waitingPhotoToListen = NO;
+        [self log:@"La foto no llegó en 9 s: se escucha igual"];
+        [self speak:@"Te escucho" thenListen:YES followUp:NO];
+    }];
+}
+
+- (void)cancelPhotoWait {
+    self.waitingPhotoToListen = NO;
+    [self.photoWaitTimer invalidate];
+    self.photoWaitTimer = nil;
 }
 
 #pragma mark - Permisos y audio
@@ -1636,6 +1678,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
 
 - (void)finishWithStatus:(NSString *)status {
     if (self.streamingSpeech) [self stopTalking];
+    [self cancelPhotoWait];
     self.currentQuestion = nil;
     self.currentImage = nil;
     self.silentAnswer = NO;
