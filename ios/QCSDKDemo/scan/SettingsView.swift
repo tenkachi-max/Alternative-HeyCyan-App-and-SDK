@@ -356,6 +356,7 @@ struct AudioSettingsView: View {
 struct MemoryView: View {
     @State private var items: [[AnyHashable: Any]] = []
     @State private var confirmClear = false
+    @State private var transferMessage = ""
 
     var body: some View {
         List {
@@ -378,6 +379,19 @@ struct MemoryView: View {
                     }
                     reload()
                 }
+            }
+            Section(header: Text("Pasar la memoria a otra instalación"),
+                    footer: Text(transferMessage.isEmpty ? "Copia la memoria aquí y pégala en la otra app (por ejemplo, al pasar a la versión de TestFlight)." : transferMessage)) {
+                Button {
+                    UIPasteboard.general.string = ClaudeMemory.shared().exportText()
+                    transferMessage = "Memoria copiada (\(items.count) recuerdos). Ábrela en la otra app y toca \"Pegar memoria\"."
+                } label: { Label("Copiar memoria", systemImage: "doc.on.doc") }
+                .disabled(items.isEmpty)
+                Button {
+                    let added = ClaudeMemory.shared().importText(UIPasteboard.general.string ?? "")
+                    transferMessage = added < 0 ? "Lo copiado no es una memoria de esta app." : "Se agregaron \(added) recuerdos."
+                    reload()
+                } label: { Label("Pegar memoria", systemImage: "doc.on.clipboard") }
             }
             if !items.isEmpty {
                 Section {

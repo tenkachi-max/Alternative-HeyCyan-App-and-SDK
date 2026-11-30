@@ -1,0 +1,138 @@
+name: Subir a TestFlight (Lentes IA)
+
+# Compila la app firmada con la cuenta de desarrollador de Apple y la sube a TestFlight, para
+# instalarla y actualizarla desde el iPhone (sin PC ni Sideloadly).
+# Necesita estos secretos del repositorio (Settings → Secrets and variables → Actions):
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (clave de App Store Connect con rol Admin)
+#   APPLE_TEAM_ID (ID de equipo de la cuenta de desarrollador)
+# y opcionalmente la variable IOS_BUNDLE_ID. Si faltan, el flujo no hace nada.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/testflight.yml
+      - ios/QCSDKDemo/**
+      - ios/QCSDKDemo.xcodeproj/**
+      - ios/QCSDK.framework/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    name: Firmar y subir a TestFlight
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'cl.lentesia.asistente' }}
+    steps:
+      - name: ¿Están las claves de Apple?
+        id: check
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ] || [ -z "$TEAM_ID" ]; then
+            echo "Faltan los secretos de Apple: no se sube a TestFlight (es normal hasta configurarlos)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Descargar el código
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - name: Elegir Xcode 16.4 (o el 16 más nuevo que haya)
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          if [ -d /Applications/Xcode_16.4.app ]; then x=/Applications/Xcode_16.4.app
+          else x=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1); fi
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          echo "Usando $x"
+
+      - name: Recuperar llama.xcframework del caché
+        if: steps.check.outputs.ok == 'true'
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: ios/LocalModels/Frameworks
+          key: llama-xcframework-${{ hashFiles('ios/scripts/build_llama_xcframework.sh') }}
+
+      - name: Compilar llama.xcframework (solo la primera vez)
+        if: steps.check.outputs.ok == 'true' && steps.llama-cache.outputs.cache-hit != 'true'
+        run: ios/scripts/build_llama_xcframework.sh
+
+      - name: Anotar la versión (se ve en Ajustes → Instalación)
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          COMMIT=$(git rev-parse --short=7 HEAD)
+          FECHA=$(TZ=America/Santiago date '+%d-%m %H:%M')
+          printf 'enum BuildInfo {\n    static let commit = "%s"\n    static let date = "%s"\n}\n' "$COMMIT" "$FECHA" > ios/QCSDKDemo/scan/BuildInfo.swift
+          cat ios/QCSDKDemo/scan/BuildInfo.swift
+
+      - name: Guardar la clave de App Store Connect
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+
+      - name: Compilar y firmar (archivo para App Store Connect)
+        if: steps.check.outputs.ok == 'true'
+        run: >-
+          xcodebuild
+          -project ios/QCSDKDemo.xcodeproj
+          -scheme QCSDKDemo
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -archivePath "$RUNNER_TEMP/LentesIA.xcarchive"
+          -allowProvisioningUpdates
+          -authenticationKeyPath "$ASC_KEY_PATH"
+          -authenticationKeyID "$ASC_KEY_ID"
+          -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          DEVELOPMENT_TEAM="$TEAM_ID"
+          CODE_SIGN_STYLE=Automatic
+          PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"
+          CURRENT_PROJECT_VERSION="${{ github.run_number }}"
+          ENABLE_USER_SCRIPT_SANDBOXING=NO
+          "WARNING_CFLAGS=\$(inherited) -Werror=incomplete-implementation"
+          archive
+
+      - name: Subir a TestFlight
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/LentesIA.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Subida la compilación ${{ github.run_number }}: aparece en TestFlight en unos 10–30 minutos."
+
+      - name: Borrar la clave
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"

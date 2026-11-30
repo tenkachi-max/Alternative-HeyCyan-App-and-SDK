@@ -64,6 +64,15 @@ la IA de HeyCyan. Está escrita en español de Chile.
    `scan/BuildInfo.swift`). Dale al usuario el código de 7 letras para que confirme que instaló la
    versión correcta: ya pasó que instaló un `.ipa` viejo (las descargas se llaman igual).
 
+5. **TestFlight (cuenta de desarrollador pagada, en configuración):** `.github/workflows/testflight.yml`
+   firma con firma automática en la nube (`-allowProvisioningUpdates` + clave de App Store Connect
+   con rol Admin) y sube con `xcodebuild -exportArchive` (`method app-store-connect`,
+   `destination upload`). Secretos: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID`;
+   variable opcional `IOS_BUNDLE_ID` (por defecto `cl.lentesia.asistente`, porque el bundle id del
+   proyecto es del autor original). Sin secretos el flujo no hace nada. Número de compilación =
+   `github.run_number`. Al pasar a TestFlight la app es **otra app** (otro bundle id): la clave de
+   la API se vuelve a escribir y la memoria se pasa con Ajustes → Asistente → Memoria → Copiar/Pegar.
+
 Los mensajes de commit van en español y describen qué cambia para el usuario.
 
 ## Arquitectura

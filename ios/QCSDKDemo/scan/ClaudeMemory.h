@@ -25,6 +25,12 @@ extern NSString * const ClaudeMemoryChangedNotification;
 - (BOOL)removeId:(NSString *)identifier;
 - (void)removeAll;
 
+/// Toda la memoria como texto (JSON), para copiarla y pasarla a otra instalación de la app.
+- (NSString *)exportText;
+/// Agrega los recuerdos de un texto exportado (sin duplicar los que ya están). Devuelve cuántos
+/// agregó, o -1 si el texto no es una memoria exportada.
+- (NSInteger)importText:(NSString *)text;
+
 /// Bloque de texto para el system prompt (los más recientes), o nil si no hay recuerdos.
 - (nullable NSString *)promptBlock;
 /// "viernes 29 de noviembre, 22:40", para decirlo en voz alta.
