@@ -187,11 +187,8 @@ están en Objective-C.
    - Interrumpir mientras habla (botón, foto nueva, "Detener") también cancela la llamada.
    - Ajuste "Hablar mientras escribe" (Ajustes → IA) para apagarlo. El registro anota "Primera
      frase lista en X s".
-2. **Voz en la nube** (ElevenLabs u OpenAI TTS), con su propia clave en el llavero.
-   - Ajuste para elegir proveedor y voz. Pedir PCM o un formato que se pueda reproducir al vuelo
-     y pasarlo por la misma cadena de efectos.
-   - Si no hay internet o hay un error, volver a la voz local.
-   - Revisar los endpoints y precios actuales antes de implementar.
+2. ~~**Voz en la nube** (ElevenLabs u OpenAI TTS).~~ Descartada por el usuario: se quedó con la
+   voz del iPhone. No retomarla salvo que lo pida.
 3. **Memoria personal.** "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
    - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
      `Documents/memoria.json`.
