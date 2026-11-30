@@ -123,6 +123,10 @@ están en Objective-C.
   `DefaultToSpeaker`. `activateCategory:` reintenta como sesión mezclable (`MixWithOthers` +
   `DuckOthers`) y el respaldo para hablar ya no usa `DefaultToSpeaker`. El registro anota
   "Salida de audio: …" cada vez que cambia.
+- Ojo: en segundo plano, un intento fallido de sesión exclusiva dejaba inservible el siguiente
+  (el botón funcionaba para "Te escucho" pero el micrófono fallaba con !int). Por eso, en segundo
+  plano `activateCategory:` pide de entrada la sesión mezclable y, si ya está igual, no la cambia.
+  Si aun así no se puede escuchar en segundo plano, lo dice en voz alta en vez de quedarse callada.
 - Flujo de estados de ClaudeBridge: `busy`, `listening`, `talking`, `thinking`, `waitingForImage`.
   `requestToken` descarta respuestas de preguntas canceladas y `speechToken` descarta finales de
   voz viejos. Si un estado puede quedar abierto, agrega un temporizador de seguridad: "se quedó

@@ -458,23 +458,37 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 /// Activa la sesión de audio. Con la app en segundo plano iOS no deja activar una sesión
-/// "exclusiva" (error !int, 560557684): en ese caso se reintenta como sesión que se mezcla
-/// con otras (y baja el volumen de la música mientras habla), que sí está permitida.
+/// "exclusiva" (error !int, 560557684), y un intento fallido puede dejar la sesión inservible
+/// para el siguiente. Por eso, en segundo plano se pide de entrada como sesión que se mezcla
+/// con otras (baja el volumen de la música mientras habla), y si la sesión ya está configurada
+/// así no se vuelve a cambiar.
 - (BOOL)activateCategory:(AVAudioSessionCategory)category mode:(AVAudioSessionMode)mode
                  options:(AVAudioSessionCategoryOptions)options what:(NSString *)what {
     AVAudioSession *session = [AVAudioSession sharedInstance];
+    BOOL background = [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
+    AVAudioSessionCategoryOptions mix = options | AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDuckOthers;
+    AVAudioSessionCategoryOptions wanted = background ? mix : options;
+    NSString *before = [NSString stringWithFormat:@"%@/%lu", [session.category stringByReplacingOccurrencesOfString:@"AVAudioSessionCategory" withString:@""],
+                        (unsigned long)session.categoryOptions];
     NSError *error = nil;
-    if ([session setCategory:category mode:mode options:options error:&error] && [session setActive:YES error:&error]) return YES;
-    if (error.code == AVAudioSessionErrorCodeCannotInterruptOthers && !(options & AVAudioSessionCategoryOptionMixWithOthers)) {
+    BOOL same = [session.category isEqualToString:category] && [session.mode isEqualToString:mode] &&
+                session.categoryOptions == wanted;
+    if (same) {
+        if ([session setActive:YES error:&error]) return YES;
+    } else if ([session setCategory:category mode:mode options:wanted error:&error] && [session setActive:YES error:&error]) {
+        if (background) [self log:[NSString stringWithFormat:@"Audio en segundo plano: %@ como sesión mezclable", what]];
+        return YES;
+    }
+    // En primer plano también puede pasar si la app justo se estaba yendo a segundo plano.
+    if (wanted != mix && error.code == AVAudioSessionErrorCodeCannotInterruptOthers) {
         NSError *mixError = nil;
-        AVAudioSessionCategoryOptions mix = options | AVAudioSessionCategoryOptionMixWithOthers | AVAudioSessionCategoryOptionDuckOthers;
         if ([session setCategory:category mode:mode options:mix error:&mixError] && [session setActive:YES error:&mixError]) {
             [self log:[NSString stringWithFormat:@"Audio en segundo plano: %@ como sesión mezclable", what]];
             return YES;
         }
         error = mixError;
     }
-    [self logAudioError:error what:what];
+    [self logAudioError:error what:[NSString stringWithFormat:@"%@ (antes %@)", what, before]];
     return NO;
 }
 
@@ -582,7 +596,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         return;
     }
     if (![self configureAudioSessionForListening]) {
-        [self finishWithStatus:@"Error de audio"];
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+            // Avisar en vez de quedarse callada (decirlo no necesita el micrófono).
+            [self speak:@"No pude abrir el micrófono con la app cerrada. Abre la app e inténtalo de nuevo." thenListen:NO followUp:NO];
+        } else {
+            [self finishWithStatus:@"Error de audio"];
+        }
         return;
     }
 
