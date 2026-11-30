@@ -13,6 +13,7 @@
 
 static const NSInteger kPhaseButton = 1;   // la persona aprieta el botón de voz y habla
 static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del SDK y habla
+static const NSInteger kSpeechSeconds = 15;
 
 #pragma mark - Intermediario del delegado Bluetooth
 
@@ -117,6 +118,16 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
 @property (nonatomic, strong, nullable) AVAudioPCMBuffer *capture;
 @property (nonatomic, strong, nullable) AVAudioEngine *playEngine;
 @property (nonatomic, strong, nullable) AVAudioPlayerNode *playNode;
+// Mantener viva la voz y medir los tiempos (paso 2).
+@property (nonatomic, strong, nullable) NSTimer *keepAlive;
+@property (nonatomic, strong, nullable) NSDate *speechStart;
+@property (nonatomic, strong, nullable) NSDate *lastAudioAt;
+@property (nonatomic, strong, nullable) NSDate *lastReactivation;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *audioTimes;      // segundos desde que se pidió el modo
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *reactivationTimes;
+@property (nonatomic, assign) NSInteger heartbeatsSent;
+@property (nonatomic, assign) NSInteger heartbeatsOK;
+@property (nonatomic, assign) NSInteger keepAliveTicks;
 - (void)finish;
 @end
 
@@ -135,6 +146,8 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
         _enabledByProbe = [NSMutableArray array];
         _stats = [NSMutableDictionary dictionary];
         _speechPackets = [NSMutableDictionary dictionary];
+        _audioTimes = [NSMutableArray array];
+        _reactivationTimes = [NSMutableArray array];
     }
     return self;
 }
@@ -179,6 +192,13 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     [self.report setString:@""];
     [self.stats removeAllObjects];
     [self.speechPackets removeAllObjects];
+    [self.audioTimes removeAllObjects];
+    [self.reactivationTimes removeAllObjects];
+    self.heartbeatsSent = 0;
+    self.heartbeatsOK = 0;
+    self.keepAliveTicks = 0;
+    self.lastAudioAt = nil;
+    self.lastReactivation = nil;
     self.capture = nil;
     [self.enabledByProbe removeAllObjects];
     self.phase = 0;
@@ -259,13 +279,43 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
         });
     }];
     self.phase = kPhaseSpeech;
-    [self countdown:@"Ahora, SIN apretar nada, vuelve a contar en voz alta del 1 al 20." seconds:10 token:t then:^{
+    self.speechStart = [NSDate date];
+    // Cada 0,5 s: latido de voz una vez por segundo y, si deja de llegar audio por 1 s, reactivar el modo.
+    [self.keepAlive invalidate];
+    self.keepAlive = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || t != self.token || self.phase != kPhaseSpeech) { [timer invalidate]; return; }
+        [self keepVoiceAlive];
+    }];
+    [self countdown:@"Ahora, SIN apretar nada, cuenta en voz alta y despacio del 1 al 15." seconds:kSpeechSeconds token:t then:^{
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || t != self.token) return;
+        [self.keepAlive invalidate];
+        self.keepAlive = nil;
         self.phase = 0;
         [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognitionStop success:^{} fail:^(NSInteger mode) {}];
         [self finish];
     }];
+}
+
+- (void)keepVoiceAlive {
+    self.keepAliveTicks++;
+    if (self.keepAliveTicks % 2 == 0) {
+        self.heartbeatsSent++;
+        __weak typeof(self) weakSelf = self;
+        [QCSDKCmdCreator sendVoiceHeartbeatWithFinished:^(BOOL ok, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ if (ok) weakSelf.heartbeatsOK++; });
+        }];
+    }
+    NSDate *now = [NSDate date];
+    NSDate *reference = self.lastAudioAt ?: self.speechStart;
+    BOOL silent = [now timeIntervalSinceDate:reference] > (self.lastAudioAt ? 1.0 : 2.0);
+    BOOL recently = self.lastReactivation && [now timeIntervalSinceDate:self.lastReactivation] < 2.0;
+    if (silent && !recently) {
+        self.lastReactivation = now;
+        [self.reactivationTimes addObject:@([now timeIntervalSinceDate:self.speechStart])];
+        [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeSpeechRecognition success:^{} fail:^(NSInteger mode) {}];
+    }
 }
 
 #pragma mark Conteo
@@ -301,6 +351,11 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
         s[@"min"] = @(MIN([s[@"min"] integerValue], (NSInteger)data.length));
         s[@"max"] = @(MAX([s[@"max"] integerValue], (NSInteger)data.length));
         if (self.phase == kPhaseSpeech && [key hasPrefix:@"BLE "]) {
+            const uint8_t *b = data.bytes;
+            if (data.length >= 46 && b[0] == 0xBC && b[1] == 0x59) {  // paquete de voz
+                self.lastAudioAt = [NSDate date];
+                if (self.speechStart) [self.audioTimes addObject:@([self.lastAudioAt timeIntervalSinceDate:self.speechStart])];
+            }
             NSMutableArray *list = self.speechPackets[key];
             if (!list) { list = [NSMutableArray array]; self.speechPackets[key] = list; }
             if (list.count < 3000) [list addObject:[data copy]];
@@ -566,7 +621,7 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
 /// La voz comprimida ocupa al menos ~1.000 bytes por segundo: si algún canal mandó eso, es candidato.
 - (NSString *)verdict {
     for (NSNumber *phase in @[@(kPhaseButton), @(kPhaseSpeech)]) {
-        NSInteger seconds = phase.integerValue == kPhaseButton ? 12 : 10;
+        NSInteger seconds = phase.integerValue == kPhaseButton ? 12 : kSpeechSeconds;
         for (NSString *key in self.stats[phase]) {
             NSInteger bytes = [self.stats[phase][key][@"bytes"] integerValue];
             if ((double)bytes / seconds >= 800) {
@@ -577,7 +632,42 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     return @"\nRESULTADO: no llegaron suficientes datos por Bluetooth LE como para ser voz. Si arriba aparece un accesorio iAP2 con canales, ese podría ser el camino.";
 }
 
+/// Cuántos paquetes de voz llegaron cada segundo, huecos y si hizo falta reactivar el modo.
+- (void)reportTiming {
+    [self line:@"\nTIEMPOS DEL PASO 2 (cada paquete de voz son 20 ms; lo normal serían 50 por segundo):"];
+    [self line:[NSString stringWithFormat:@"Latidos de voz enviados: %ld (respondieron bien: %ld)", (long)self.heartbeatsSent, (long)self.heartbeatsOK]];
+    NSMutableArray *re = [NSMutableArray array];
+    for (NSNumber *n in self.reactivationTimes) [re addObject:[NSString stringWithFormat:@"%.1f s", n.doubleValue]];
+    [self line:[NSString stringWithFormat:@"Reactivaciones del modo (1 s sin audio): %lu%@", (unsigned long)re.count,
+                re.count ? [@" — en " stringByAppendingString:[re componentsJoinedByString:@", "]] : @""]];
+    if (self.audioTimes.count == 0) { [self line:@"No llegaron paquetes de voz."]; return; }
+    [self line:[NSString stringWithFormat:@"Primer paquete de voz: %.2f s después de pedir el modo. Último: %.2f s.",
+                self.audioTimes.firstObject.doubleValue, self.audioTimes.lastObject.doubleValue]];
+    NSInteger perSecond[32] = {0};
+    NSInteger gaps = 0;
+    double longestGap = 0, previous = -1;
+    for (NSNumber *n in self.audioTimes) {
+        double time = n.doubleValue;
+        NSInteger second = (NSInteger)time;
+        if (second >= 0 && second < 32) perSecond[second]++;
+        if (previous >= 0) {
+            double gap = time - previous;
+            if (gap > 0.1) gaps++;
+            longestGap = MAX(longestGap, gap);
+        }
+        previous = time;
+    }
+    NSMutableArray *timeline = [NSMutableArray array];
+    for (NSInteger i = 0; i < MIN((NSInteger)32, kSpeechSeconds + 1); i++) {
+        [timeline addObject:[NSString stringWithFormat:@"%ld:%ld", (long)i, (long)perSecond[i]]];
+    }
+    [self line:[@"Paquetes por segundo (segundo:cantidad): " stringByAppendingString:[timeline componentsJoinedByString:@" "]]];
+    [self line:[NSString stringWithFormat:@"Huecos de más de 0,1 s: %ld. El más largo: %.2f s.", (long)gaps, longestGap]];
+}
+
 - (void)restore {
+    [self.keepAlive invalidate];
+    self.keepAlive = nil;
     [self.ticker invalidate];
     self.ticker = nil;
     self.phase = 0;
@@ -607,7 +697,8 @@ static const NSInteger kPhaseSpeech = 2;   // modo "reconocimiento de voz" del S
     if (!self.running) return;
     [self restore];
     [self reportPhase:kPhaseButton title:@"PASO 1 — botón de voz y contar" seconds:12];
-    [self reportPhase:kPhaseSpeech title:@"PASO 2 — modo reconocimiento de voz y contar" seconds:10];
+    [self reportPhase:kPhaseSpeech title:@"PASO 2 — modo reconocimiento de voz y contar" seconds:kSpeechSeconds];
+    [self reportTiming];
     [self analyzeSpeech];
     [self reportAccessories:@"\niAP2 al terminar"];
     [self line:[self verdict]];

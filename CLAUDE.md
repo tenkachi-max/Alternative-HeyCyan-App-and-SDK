@@ -111,6 +111,11 @@ están en Objective-C.
   que empiezan con `bc` (cabecera: `bc`, comando, largo de 2 bytes, CRC de 2 bytes). Sospecha:
   6 bytes de cabecera + 40 bytes de Opus (como otros lentes con chip JieLi: Opus 16 kHz mono,
   20 ms). No hay iAP2 visible. Los lentes de Meta usan iAP2 (`com.meta.ar.wearable`).
+  **Confirmado:** decodificado como Opus en iOS (`AVAudioConverter`, `kAudioFormatOpus`, 16 kHz,
+  320 frames/paquete) se escucha la voz del usuario. Formato: `bc 59 28 00 <2 bytes> <40 bytes>`;
+  los 40 bytes son un paquete Opus (TOC `4b` = SILK WB 20 ms con relleno, o `48` sin relleno).
+  Problema: el envío se corta a los ~5 s. Se prueba con `sendVoiceHeartbeat` cada 1 s y
+  reactivando el modo si pasa 1 s sin audio. El botón de voz manda `bc 44 02 00 00 20 01 00`.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
