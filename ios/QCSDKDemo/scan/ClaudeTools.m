@@ -8,6 +8,7 @@
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
 #import "GlassesHub.h"
+#import "ClaudeMemory.h"
 
 typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 
@@ -199,6 +200,29 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
                    @"destino": @{ @"type": @"string", @"description": @"Dirección o nombre del lugar." },
                    @"modo": @{ @"type": @"string", @"enum": @[ @"caminando", @"auto", @"transporte" ] } },
                @"required": @[ @"destino" ] } },
+
+        @{ @"name": @"guardar_memoria",
+           @"description": @"Guarda en la memoria personal algo que la persona quiere que recuerdes (dónde estacionó, dónde dejó algo, un dato, una preferencia). Úsala cuando diga recuerda que, acuérdate de, no olvides que, o algo parecido. Escribe el dato completo y claro, en tercera persona, con el lugar y los detalles (por ejemplo: Estacionó en el nivel -2, sector B, del mall). Si es algo que se ve en la foto, incluye lo importante que se ve.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{ @"texto": @{ @"type": @"string", @"description": @"El dato a recordar, completo." } },
+               @"required": @[ @"texto" ] } },
+
+        @{ @"name": @"buscar_memoria",
+           @"description": @"Busca en la memoria personal. Úsala cuando pregunte algo que te pidió recordar (dónde estacioné, qué te dije de…) y no esté en la lista de la memoria que ya tienes.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{ @"consulta": @{ @"type": @"string", @"description": @"Palabras clave, por ejemplo: estacionamiento auto." } },
+               @"required": @[ @"consulta" ] } },
+
+        @{ @"name": @"borrar_memoria",
+           @"description": @"Borra de la memoria personal. Úsala cuando diga olvida, borra o ya no recuerdes algo. Usa el id si lo tienes; si no, la consulta. Usa todo=true solo si pide borrar toda la memoria.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{
+                   @"id": @{ @"type": @"string", @"description": @"El id del recuerdo (viene en la lista de la memoria)." },
+                   @"consulta": @{ @"type": @"string", @"description": @"Palabras clave del recuerdo a borrar." },
+                   @"todo": @{ @"type": @"boolean", @"description": @"true para borrar toda la memoria." } } } },
     ];
 }
 
@@ -207,6 +231,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if ([name isEqualToString:@"crear_evento_calendario"]) return @"Agregando al calendario…";
     if ([name isEqualToString:@"buscar_lugares_cercanos"]) return @"Buscando lugares cercanos…";
     if ([name isEqualToString:@"abrir_ruta"]) return @"Abriendo Mapas…";
+    if ([name isEqualToString:@"guardar_memoria"]) return @"Guardando en la memoria…";
+    if ([name isEqualToString:@"buscar_memoria"]) return @"Buscando en la memoria…";
+    if ([name isEqualToString:@"borrar_memoria"]) return @"Borrando de la memoria…";
     return @"Trabajando…";
 }
 
@@ -224,6 +251,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         [self searchPlaces:input completion:done];
     } else if ([name isEqualToString:@"abrir_ruta"]) {
         [self openRoute:input completion:done];
+    } else if ([name isEqualToString:@"guardar_memoria"] || [name isEqualToString:@"buscar_memoria"] ||
+               [name isEqualToString:@"borrar_memoria"]) {
+        [self memoryTool:name input:input completion:done];
     } else {
         done([NSString stringWithFormat:@"Herramienta desconocida: %@", name], YES);
     }
@@ -491,6 +521,70 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
             done(result, NO);
         }];
     }];
+}
+
+#pragma mark - Memoria personal
+
+- (NSString *)describeMemory:(NSDictionary *)item {
+    return [NSString stringWithFormat:@"%@ (guardado el %@; id %@)", item[@"texto"],
+            [[ClaudeMemory shared] spokenDate:item[@"fecha"]], item[@"id"]];
+}
+
+- (void)memoryTool:(NSString *)name input:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
+    ClaudeMemory *memory = [ClaudeMemory shared];
+    if ([name isEqualToString:@"guardar_memoria"]) {
+        NSString *text = [self stringFrom:input key:@"texto"];
+        if (text.length == 0) { done(@"Falta qué recordar.", YES); return; }
+        NSString *identifier = [memory addText:text];
+        done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@", identifier, text], NO);
+        return;
+    }
+    if ([name isEqualToString:@"buscar_memoria"]) {
+        NSString *query = [self stringFrom:input key:@"consulta"];
+        NSArray *found = [memory search:query];
+        if (found.count == 0) {
+            done([NSString stringWithFormat:@"No hay nada en la memoria sobre \"%@\" (%lu recuerdos en total).", query,
+                  (unsigned long)memory.items.count], NO);
+            return;
+        }
+        NSMutableString *result = [NSMutableString stringWithString:@"En la memoria:\n"];
+        for (NSDictionary *item in [found subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)8, found.count))]) {
+            [result appendFormat:@"- %@\n", [self describeMemory:item]];
+        }
+        done(result, NO);
+        return;
+    }
+    // borrar_memoria
+    if ([input[@"todo"] respondsToSelector:@selector(boolValue)] && [input[@"todo"] boolValue]) {
+        NSUInteger count = memory.items.count;
+        [memory removeAll];
+        done([NSString stringWithFormat:@"Se borró toda la memoria (%lu recuerdos).", (unsigned long)count], NO);
+        return;
+    }
+    NSString *identifier = [self stringFrom:input key:@"id"];
+    if (identifier.length) {
+        for (NSDictionary *item in memory.items) {
+            if ([item[@"id"] isEqualToString:identifier] && [memory removeId:identifier]) {
+                done([NSString stringWithFormat:@"Borrado de la memoria: %@", item[@"texto"]], NO);
+                return;
+            }
+        }
+    }
+    NSString *query = [self stringFrom:input key:@"consulta"];
+    NSArray *found = query.length ? [memory search:query] : @[];
+    if (found.count == 1) {
+        NSDictionary *item = found.firstObject;
+        [memory removeId:item[@"id"]];
+        done([NSString stringWithFormat:@"Borrado de la memoria: %@", item[@"texto"]], NO);
+    } else if (found.count > 1) {
+        NSMutableString *result = [NSMutableString stringWithString:@"Hay varios recuerdos parecidos; no se borró nada. Pregunta cuál borrar y vuelve a llamar con su id:\n"];
+        for (NSDictionary *item in [found subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)6, found.count))]) {
+            [result appendFormat:@"- %@\n", [self describeMemory:item]];
+        }
+        done(result, NO);
+    } else {
+        done(@"No encontré ese recuerdo en la memoria.", YES);
+    }
 }
 
 #pragma mark - Rutas

@@ -78,6 +78,9 @@ struct SettingsView: View {
                     Toggle(isOn: $streaming) { rowLabel("text.bubble.fill", "Hablar mientras escribe") }
                         .tint(Theme.accent)
                         .onChange(of: streaming) { ClaudeBridge.setStreamingEnabled($0) }
+                    NavigationLink(destination: MemoryView()) {
+                        row("brain.head.profile", "Memoria", detail: "\(ClaudeMemory.shared().items.count)")
+                    }
                 }
 
                 Section(header: Text("Voz")) {
@@ -95,6 +98,9 @@ struct SettingsView: View {
                 Section(header: Text("Lentes")) {
                     Button { showScan = true } label: {
                         row("antenna.radiowaves.left.and.right", glasses.connected ? "Vincular otros lentes" : "Buscar y vincular lentes")
+                    }
+                    NavigationLink(destination: PhotoQualityView()) {
+                        row("camera.aperture", "Calidad de la foto de IA", detail: PhotoQualityView.name(GlassesHub.aiPhotoQuality))
                     }
                     NavigationLink(destination: EventLogView()) { row("list.bullet.rectangle", "Eventos de los lentes", detail: "\(glasses.eventLog.count)") }
                     NavigationLink(destination: AudioProbeView()) { row("waveform.badge.magnifyingglass", "Prueba: ¿la voz llega como datos?") }
@@ -311,6 +317,98 @@ struct AudioSettingsView: View {
 }
 
 // MARK: - Registro de eventos
+
+// MARK: - Memoria personal
+
+struct MemoryView: View {
+    @State private var items: [[AnyHashable: Any]] = []
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            Section(footer: Text("Dile a los lentes \"recuerda que…\" y la IA lo guarda aquí, solo en este iPhone. Pregúntale después, por ejemplo \"¿dónde estacioné?\". Para borrar, desliza hacia la izquierda o dile \"olvida…\".")) {
+                if items.isEmpty {
+                    Text("Todavía no hay nada guardado.").foregroundColor(Theme.textSecondary)
+                }
+                ForEach(items.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(items[i]["texto"] as? String ?? "")
+                        if let date = items[i]["fecha"] as? Date {
+                            Text(ClaudeMemory.shared().spokenDate(date)).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .onDelete { offsets in
+                    for i in offsets {
+                        if let id = items[i]["id"] as? String { _ = ClaudeMemory.shared().removeId(id) }
+                    }
+                    reload()
+                }
+            }
+            if !items.isEmpty {
+                Section {
+                    Button(role: .destructive) { confirmClear = true } label: { Label("Borrar toda la memoria", systemImage: "trash") }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Memoria")
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name(ClaudeMemoryChangedNotification))) { _ in reload() }
+        .alert("¿Borrar toda la memoria?", isPresented: $confirmClear) {
+            Button("Borrar todo", role: .destructive) { ClaudeMemory.shared().removeAll(); reload() }
+            Button("Cancelar", role: .cancel) {}
+        }
+    }
+
+    private func reload() { items = ClaudeMemory.shared().items }
+}
+
+// MARK: - Calidad de la foto de IA
+
+struct PhotoQualityView: View {
+    @State private var quality = GlassesHub.aiPhotoQuality
+
+    static let levels: [(Int, String, String)] = [
+        (-1, "Como antes", "La que entrega el SDK (512×384)."),
+        (0, "Instantánea", "La más rápida y liviana."),
+        (1, "Rápida", ""),
+        (2, "Fluida", ""),
+        (3, "Fina", ""),
+        (4, "Más clara", "La que usa la app oficial por defecto."),
+        (5, "Detallada", "La más nítida; tarda más en llegar."),
+    ]
+
+    static func name(_ value: Int) -> String { levels.first { $0.0 == value }?.1 ?? "Como antes" }
+
+    var body: some View {
+        List {
+            Section(footer: Text("Experimental: son los mismos niveles de \"claridad\" de la app oficial. Se aplica a las fotos de IA que pide la app (botón de foto en la app). Mira en Eventos de los lentes la resolución que llega (por ejemplo \"Foto de IA recibida (1280×960; …)\"). Si los lentes no responden, la app pide la foto como antes.")) {
+                ForEach(Self.levels.indices, id: \.self) { index in
+                    let level = Self.levels[index]
+                    Button {
+                        quality = level.0
+                        GlassesHub.aiPhotoQuality = level.0
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(level.1).foregroundColor(.white)
+                                if !level.2.isEmpty {
+                                    Text(level.2).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                                }
+                            }
+                            Spacer()
+                            if quality == level.0 { Image(systemName: "checkmark").foregroundColor(Theme.accent) }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Foto de IA")
+    }
+}
 
 // MARK: - Prueba de audio por datos
 

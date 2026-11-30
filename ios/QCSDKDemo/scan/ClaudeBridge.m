@@ -7,6 +7,7 @@
 #import "ClaudeTools.h"
 #import "ClaudeStream.h"
 #import "GlassesVoiceStream.h"
+#import "ClaudeMemory.h"
 #import "LensSpeechPlayer.h"
 #import "GlassesHub.h"
 #import <AVFoundation/AVFoundation.h>
@@ -841,6 +842,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "si responde que sí, usa crear_evento_calendario. Si pide directamente agendar algo, usa crear_evento_calendario. "
              "Para preguntas como dónde hay algo cerca o cuál es la dirección más cercana, usa buscar_lugares_cercanos, "
              "di el más cercano con su dirección y distancia, y ofrece abrir la ruta; si acepta, usa abrir_ruta. "
+             "Tienes una memoria personal que se guarda en el iPhone: si la persona dice recuerda que, acuérdate o no olvides, usa guardar_memoria "
+             "y confirma en una frase corta qué guardaste. Si pregunta algo que te pidió recordar (dónde estacioné, dónde dejé algo), responde con la memoria, "
+             "diciendo también cuándo lo guardó si sirve. Si dice olvida o borra algo, usa borrar_memoria. "
              "Después de responder, el micrófono queda abierto unos segundos, así que la persona puede contestarte directamente. "
              "Responde en español de Chile como un experto que habla con confianza: entrega información concreta y útil "
              "(nombres exactos, modelos, versiones, cifras, precios aproximados en pesos chilenos, pasos a seguir), no generalidades. "
@@ -920,10 +924,14 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream {
+    // El prompt fijo va en caché; la memoria personal cambia, así que va en un bloque aparte después.
+    NSMutableArray *system = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": [self systemPrompt],
+                                                                @"cache_control": @{ @"type": @"ephemeral" } }];
+    NSString *memoryBlock = [[ClaudeMemory shared] promptBlock];
+    if (memoryBlock) [system addObject:@{ @"type": @"text", @"text": memoryBlock }];
     NSMutableDictionary *body = [@{ @"model": [ClaudeBridge model],
                                     @"max_tokens": @1500,
-                                    @"system": @[ @{ @"type": @"text", @"text": [self systemPrompt],
-                                                     @"cache_control": @{ @"type": @"ephemeral" } } ],
+                                    @"system": system,
                                     @"tools": [self tools],
                                     @"messages": messages } mutableCopy];
     if (stream) body[@"stream"] = @YES;

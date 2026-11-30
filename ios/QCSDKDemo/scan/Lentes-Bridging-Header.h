@@ -14,3 +14,4 @@
 #import "LensSpeechPlayer.h"
 #import "AudioProbe.h"
 #import "GlassesVoiceStream.h"
+#import "ClaudeMemory.h"

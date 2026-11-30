@@ -6,6 +6,19 @@
 #import "ClaudeBridge.h"
 #import <QCSDK/QCSDKManager.h>
 #import <QCSDK/QCSDKCmdCreator.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+
+static NSString * const kAIPhotoQualityKey = @"GlassesAIPhotoQuality";
+
+/// CRC-16/MODBUS de los datos: el control que llevan los paquetes `bc …` de los lentes.
+static uint16_t GlassesCRC16(const uint8_t *bytes, NSUInteger length) {
+    uint16_t crc = 0xFFFF;
+    for (NSUInteger i = 0; i < length; i++) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; bit++) crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+    }
+    return crc;
+}
 
 NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotification";
 
@@ -24,6 +37,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *firstChunkAt;
 @property (nonatomic, strong) NSDate *lastChunkAt;
 @property (nonatomic, assign) BOOL slowPhotoLogged;
+@property (nonatomic, strong) NSDate *aiPhotoRequestedAt;
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -38,6 +52,8 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 - (void)photoChunkArrived;
 - (NSString *)transferSummary;
 - (BOOL)isCompleteJPEG:(NSData *)data;
+- (BOOL)sendCommand:(uint8_t)command payload:(NSData *)payload;
+- (void)sdkTakeAIPhoto;
 - (void)requestThumbnail:(NSInteger)index;
 @end
 
@@ -321,11 +337,69 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     } fail:^{}];
 }
 
-- (void)takeAIPhoto {
-    if (self.state != QCStateConnected) return;
++ (NSInteger)aiPhotoQuality {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kAIPhotoQualityKey];
+    NSInteger q = v ? [v integerValue] : -1;
+    return (q >= 0 && q <= 5) ? q : -1;
+}
+
++ (void)setAiPhotoQuality:(NSInteger)quality {
+    [[NSUserDefaults standardUserDefaults] setInteger:quality forKey:kAIPhotoQualityKey];
+}
+
+/// Escribe un comando `bc <comando> <largo> <CRC> <datos>` en el canal de comandos de los lentes
+/// (DE5BF72A, el mismo servicio por donde responden y llega la voz).
+- (BOOL)sendCommand:(uint8_t)command payload:(NSData *)payload {
+    CBPeripheral *peripheral = [QCCentralManager shared].connectedPeripheral;
+    CBUUID *uuid = [CBUUID UUIDWithString:@"DE5BF72A-D711-4E47-AF26-65E3012A5DC7"];
+    CBCharacteristic *target = nil;
+    for (CBService *service in peripheral.services) {
+        for (CBCharacteristic *c in service.characteristics) if ([c.UUID isEqual:uuid]) target = c;
+    }
+    if (!target || peripheral.state != CBPeripheralStateConnected) return NO;
+    uint16_t crc = GlassesCRC16(payload.bytes, payload.length);
+    uint8_t header[6] = { 0xBC, command, (uint8_t)(payload.length & 0xFF), (uint8_t)(payload.length >> 8),
+                          (uint8_t)(crc & 0xFF), (uint8_t)(crc >> 8) };
+    NSMutableData *frame = [NSMutableData dataWithBytes:header length:6];
+    [frame appendData:payload];
+    CBCharacteristicWriteType type = (target.properties & CBCharacteristicPropertyWriteWithoutResponse)
+        ? CBCharacteristicWriteWithoutResponse : CBCharacteristicWriteWithResponse;
+    [peripheral writeValue:frame forCharacteristic:target type:type];
+    return YES;
+}
+
+- (void)sdkTakeAIPhoto {
     [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModeAIPhoto success:^{} fail:^(NSInteger mode) {
         NSLog(@"[GlassesHub] AI photo fail, mode %ld", (long)mode);
     }];
+}
+
+- (void)takeAIPhoto {
+    if (self.state != QCStateConnected) return;
+    NSInteger quality = [GlassesHub aiPhotoQuality];
+    if (quality < 0) { [self sdkTakeAIPhoto]; return; }
+    // Secuencia de la app oficial: modo foto de IA con la calidad (02 01 06 q q) y luego el disparo (02 01 01).
+    uint8_t mode[5] = { 0x02, 0x01, 0x06, (uint8_t)quality, (uint8_t)quality };
+    if (![self sendCommand:0x41 payload:[NSData dataWithBytes:mode length:5]]) {
+        [self addLog:@"No encontré el canal de comandos: foto de IA como antes"];
+        [self sdkTakeAIPhoto];
+        return;
+    }
+    NSDate *requested = [NSDate date];
+    self.aiPhotoRequestedAt = requested;
+    [self addLog:[NSString stringWithFormat:@"Foto de IA pedida con calidad %ld (comando directo)", (long)quality]];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        uint8_t shutter[3] = { 0x02, 0x01, 0x01 };
+        [self sendCommand:0x41 payload:[NSData dataWithBytes:shutter length:3]];
+    });
+    // Si los lentes no avisan "foto lista", usar el método de siempre.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.aiPhotoRequestedAt != requested) return;
+        BOOL ready = self.lastPhotoReady && [self.lastPhotoReady timeIntervalSinceDate:requested] > 0;
+        if (ready) return;
+        [self addLog:@"Los lentes no respondieron a la foto con calidad: se pide como antes"];
+        [self sdkTakeAIPhoto];
+    });
 }
 
 - (void)takePhoto {
@@ -442,7 +516,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         // Solo se anota si parece cortada: se manda igual (Claude avisa si la ve dañada).
         BOOL complete = [self isCompleteJPEG:jpeg];
         self.lastImageAt = [NSDate date];
-        [self addLog:[NSString stringWithFormat:@"Foto de IA recibida (%lu bytes; %@)%@",
+        UIImage *image = [UIImage imageWithData:jpeg];
+        NSString *size = image ? [NSString stringWithFormat:@"%.0f×%.0f; ", image.size.width * image.scale, image.size.height * image.scale] : @"";
+        [self addLog:[NSString stringWithFormat:@"Foto de IA recibida (%@%lu bytes; %@)%@", size,
                       (unsigned long)jpeg.length, [self transferSummary], complete ? @"" : @" POSIBLEMENTE INCOMPLETA"]];
         [[ClaudeBridge shared] handleGlassesImage:jpeg];
         [self notify];

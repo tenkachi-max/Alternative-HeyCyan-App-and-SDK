@@ -49,6 +49,9 @@ extern NSString * const GlassesHubDidChangeNotification;
 - (void)refreshBattery;
 /// Pide a los lentes una foto de IA (igual que el gesto de los lentes).
 - (void)takeAIPhoto;
+/// Calidad de la foto de IA pedida desde la app: -1 = como antes (la del SDK), o de 0 (instantánea)
+/// a 5 (detallada), los mismos niveles de "claridad" que usa la app oficial.
+@property (class, nonatomic) NSInteger aiPhotoQuality;
 - (void)unbind;
 
 @end

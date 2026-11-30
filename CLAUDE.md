@@ -75,6 +75,7 @@ están en Objective-C.
 | `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
+| `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → IA → Memoria. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
@@ -129,7 +130,15 @@ están en Objective-C.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
-- La nitidez de la miniatura no se puede cambiar desde el SDK de iOS.
+- **Comandos propios:** formato `bc <comando> <largo 2 bytes LE> <CRC 2 bytes LE> <datos>`, con
+  CRC-16/MODBUS (polinomio 0xA001 reflejado, inicio 0xFFFF) calculado solo sobre los datos
+  (verificado con paquetes reales). Se escriben en `DE5BF72A-…` (`-[GlassesHub sendCommand:payload:]`).
+  Comando 0x41 = cambiar modo, datos `02 01 <modo>` (6 = foto de IA, 7 = voz, 1 = disparo/foto).
+- **Calidad de la foto de IA (experimental):** el SDK de iOS no la deja elegir, pero la app
+  oficial manda `02 01 06 <q> <q>` (q de 0 "instantánea" a 5 "detallada"; por defecto 4) y luego
+  el disparo `02 01 01` (según el proyecto original para Android). `GlassesHub.aiPhotoQuality`
+  (-1 = como antes) lo hace con comandos propios; si en 4 s no llega "foto lista", vuelve al SDK.
+  Falta confirmar con el usuario qué resolución llega y si afecta también a la foto del gesto.
 
 ### Audio (importante)
 
@@ -189,7 +198,7 @@ están en Objective-C.
      frase lista en X s".
 2. ~~**Voz en la nube** (ElevenLabs u OpenAI TTS).~~ Descartada por el usuario: se quedó con la
    voz del iPhone. No retomarla salvo que lo pida.
-3. **Memoria personal.** "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
+3. ~~**Memoria personal.**~~ Hecha (falta que el usuario la pruebe). "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
    - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
      `Documents/memoria.json`.
    - Pantalla en Ajustes para ver y borrar.
