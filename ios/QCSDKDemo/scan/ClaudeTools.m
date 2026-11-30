@@ -7,6 +7,7 @@
 #import <EventKit/EventKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import <MapKit/MapKit.h>
+#import "GlassesHub.h"
 
 typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 
@@ -14,6 +15,8 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 @property (nonatomic, strong) EKEventStore *store;
 @property (nonatomic, strong) CLLocationManager *locationManager;
 @property (nonatomic, strong) NSMutableArray<LocationCompletion> *locationWaiters;
+@property (nonatomic, assign) BOOL processingPending;
+- (void)processPending;
 @end
 
 @implementation ClaudeTools
@@ -29,8 +32,128 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     if ((self = [super init])) {
         _store = [[EKEventStore alloc] init];
         _locationWaiters = [NSMutableArray array];
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        // Lo que quedó pendiente con el iPhone bloqueado se guarda al desbloquear o al abrir la app.
+        [nc addObserver:self selector:@selector(processPending) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+        [nc addObserver:self selector:@selector(processPending) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
+}
+
+- (void)setUp {
+    [UNUserNotificationCenter currentNotificationCenter].delegate = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [self processPending]; });
+}
+
+- (void)log:(NSString *)line {
+    [[GlassesHub shared] logEvent:[@"Herramientas: " stringByAppendingString:line]];
+}
+
+- (BOOL)inBackground {
+    return [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
+}
+
+#pragma mark - Notificaciones
+
+/// Deja una notificación en el iPhone. Con url, al tocarla se abre esa dirección (por ejemplo, Mapas).
+- (void)postNotificationTitle:(NSString *)title body:(NSString *)body url:(nullable NSString *)url
+                   completion:(nullable void (^)(BOOL posted))completion {
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+                          completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+            return;
+        }
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.title = title;
+        content.body = body;
+        content.sound = [UNNotificationSound defaultSound];
+        if (url) content.userInfo = @{ @"abrir_url": url };
+        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:[NSUUID UUID].UUIDString content:content trigger:nil];
+        [center addNotificationRequest:request withCompletionHandler:^(NSError *addError) {
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(addError == nil); });
+        }];
+    }];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler {
+    NSString *url = response.notification.request.content.userInfo[@"abrir_url"];
+    if ([url isKindOfClass:[NSString class]] && [NSURL URLWithString:url]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil];
+        });
+    }
+    completionHandler();
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound);
+}
+
+#pragma mark - Pendientes (iPhone bloqueado)
+
+- (NSURL *)pendingURL {
+    NSURL *docs = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    return [docs URLByAppendingPathComponent:@"pendientes.json"];
+}
+
+- (NSMutableArray<NSDictionary *> *)loadPending {
+    NSData *data = [NSData dataWithContentsOfURL:[self pendingURL]];
+    NSArray *list = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return [list isKindOfClass:[NSArray class]] ? [list mutableCopy] : [NSMutableArray array];
+}
+
+- (void)savePending:(NSArray<NSDictionary *> *)list {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:list options:0 error:nil];
+    // Debe poder escribirse con el iPhone bloqueado (después del primer desbloqueo).
+    [data writeToURL:[self pendingURL] options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+}
+
+/// iOS no deja guardar en Recordatorios o Calendario con el iPhone bloqueado: se guarda después.
+- (NSString *)queueTool:(NSString *)name input:(NSDictionary *)input what:(NSString *)what {
+    NSMutableArray *list = [self loadPending];
+    [list addObject:@{ @"herramienta": name, @"input": input ?: @{} }];
+    [self savePending:list];
+    [self log:[NSString stringWithFormat:@"iPhone bloqueado: %@ quedó pendiente", what]];
+    return [NSString stringWithFormat:@"El iPhone está bloqueado y iOS no deja guardar %@ ahora. Quedó pendiente y se guardará automáticamente apenas la persona desbloquee el iPhone (le llegará una notificación). Díselo en una frase.", what];
+}
+
+- (void)processPending {
+    if (self.processingPending || ![UIApplication sharedApplication].isProtectedDataAvailable) return;
+    NSMutableArray<NSDictionary *> *list = [self loadPending];
+    if (list.count == 0) return;
+    self.processingPending = YES;
+    [self savePending:@[]];
+    [self runPending:list index:0];
+}
+
+- (void)runPending:(NSArray<NSDictionary *> *)list index:(NSUInteger)i {
+    if (i >= list.count) { self.processingPending = NO; return; }
+    NSDictionary *item = list[i];
+    NSString *name = [item[@"herramienta"] isKindOfClass:[NSString class]] ? item[@"herramienta"] : @"";
+    NSDictionary *input = [item[@"input"] isKindOfClass:[NSDictionary class]] ? item[@"input"] : @{};
+    [self runTool:name input:input completion:^(NSString *result, BOOL isError) {
+        [self log:[NSString stringWithFormat:@"pendiente %@: %@", name, result]];
+        [self postNotificationTitle:isError ? @"No se pudo guardar lo pendiente" : @"Listo, quedó guardado"
+                               body:result url:nil completion:nil];
+        [self runPending:list index:i + 1];
+    }];
+}
+
+/// nil si se puede usar Recordatorios/Calendario; si no, el motivo para Claude.
+- (NSString *)accessProblem:(EKEntityType)type {
+    EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:type];
+    if (status == EKAuthorizationStatusNotDetermined && [self inBackground]) {
+        return type == EKEntityTypeReminder
+            ? @"Falta dar permiso para Recordatorios y con la app cerrada iOS no puede pedirlo. La persona debe abrir la app y pedirlo una vez ahí."
+            : @"Falta dar permiso para el Calendario y con la app cerrada iOS no puede pedirlo. La persona debe abrir la app y pedirlo una vez ahí.";
+    }
+    return nil;
 }
 
 #pragma mark - Definiciones para la API
@@ -142,6 +265,13 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     void (^finish)(BOOL, NSError *) = ^(BOOL granted, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{ completion(granted); });
     };
+    // Si ya hay permiso, no volver a pedirlo (en segundo plano el pedido puede fallar).
+    EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:type];
+    BOOL granted = status == EKAuthorizationStatusAuthorized;  // en iOS 17 es "acceso total"
+    if (@available(iOS 17.0, *)) {
+        if (type == EKEntityTypeEvent && status == EKAuthorizationStatusWriteOnly) granted = YES;
+    }
+    if (granted) { finish(YES, nil); return; }
     if (@available(iOS 17.0, *)) {
         if (type == EKEntityTypeReminder) {
             [self.store requestFullAccessToRemindersWithCompletion:finish];
@@ -160,6 +290,12 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     if (title.length == 0) { done(@"Falta el título del recordatorio.", YES); return; }
     NSString *notes = [self stringFrom:input key:@"notas"];
     NSString *when = [self stringFrom:input key:@"fecha_hora"];
+    NSString *problem = [self accessProblem:EKEntityTypeReminder];
+    if (problem) { done(problem, YES); return; }
+    if (![UIApplication sharedApplication].isProtectedDataAvailable) {
+        done([self queueTool:@"crear_recordatorio" input:input what:[NSString stringWithFormat:@"el recordatorio \"%@\"", title]], NO);
+        return;
+    }
 
     [self requestAccess:EKEntityTypeReminder completion:^(BOOL granted) {
         if (!granted) {
@@ -183,6 +319,10 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 
         NSError *error = nil;
         if (![self.store saveReminder:reminder commit:YES error:&error]) {
+            if (![UIApplication sharedApplication].isProtectedDataAvailable) {
+                done([self queueTool:@"crear_recordatorio" input:input what:[NSString stringWithFormat:@"el recordatorio \"%@\"", title]], NO);
+                return;
+            }
             done([NSString stringWithFormat:@"No se pudo guardar el recordatorio: %@", error.localizedDescription], YES);
             return;
         }
@@ -211,6 +351,12 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     if ([input[@"todo_el_dia"] respondsToSelector:@selector(boolValue)] && [input[@"todo_el_dia"] boolValue]) allDay = YES;
     NSString *location = [self stringFrom:input key:@"ubicacion"];
     NSString *notes = [self stringFrom:input key:@"notas"];
+    NSString *problem = [self accessProblem:EKEntityTypeEvent];
+    if (problem) { done(problem, YES); return; }
+    if (![UIApplication sharedApplication].isProtectedDataAvailable) {
+        done([self queueTool:@"crear_evento_calendario" input:input what:[NSString stringWithFormat:@"el evento \"%@\"", title]], NO);
+        return;
+    }
 
     [self requestAccess:EKEntityTypeEvent completion:^(BOOL granted) {
         if (!granted) {
@@ -230,6 +376,10 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 
         NSError *error = nil;
         if (![self.store saveEvent:event span:EKSpanThisEvent commit:YES error:&error]) {
+            if (![UIApplication sharedApplication].isProtectedDataAvailable) {
+                done([self queueTool:@"crear_evento_calendario" input:input what:[NSString stringWithFormat:@"el evento \"%@\"", title]], NO);
+                return;
+            }
             done([NSString stringWithFormat:@"No se pudo guardar el evento: %@", error.localizedDescription], YES);
             return;
         }
@@ -306,7 +456,14 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     if (query.length == 0) { done(@"Falta qué buscar.", YES); return; }
 
     [self currentLocation:^(CLLocation *here, NSString *error) {
-        if (!here) { done(error ?: @"No se pudo obtener la ubicación.", YES); return; }
+        if (!here) {
+            NSString *message = error ?: @"No se pudo obtener la ubicación.";
+            if ([self inBackground] && self.locationManager.authorizationStatus == kCLAuthorizationStatusAuthorizedWhenInUse) {
+                message = [message stringByAppendingString:@" Con la app cerrada, iOS no entrega la ubicación si el permiso es \"Al usar la app\". Para que funcione con la app cerrada, la persona debe cambiarlo a \"Siempre\" en Ajustes del iPhone, en la app de los lentes, Ubicación."];
+            }
+            done(message, YES);
+            return;
+        }
 
         MKLocalSearchRequest *request = [[MKLocalSearchRequest alloc] init];
         request.naturalLanguageQuery = query;
@@ -350,8 +507,16 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://maps.apple.com/?daddr=%@&dirflg=%@", encoded, flag]];
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
-            done(@"No se pudo abrir Mapas porque la app está en segundo plano. La persona debe abrir la app y volver a pedirlo.", YES);
+        if ([self inBackground]) {
+            // iOS no deja abrir otra app desde segundo plano: se deja una notificación que abre la ruta.
+            [self postNotificationTitle:[NSString stringWithFormat:@"Ruta a %@", destination]
+                                   body:@"Toca aquí para abrir la ruta en Mapas."
+                                    url:url.absoluteString
+                             completion:^(BOOL posted) {
+                done(posted
+                     ? [NSString stringWithFormat:@"La app está en segundo plano y iOS no deja abrir Mapas desde ahí, así que se dejó una notificación en el iPhone: al tocarla se abre la ruta hacia %@. Díselo en una frase.", destination]
+                     : @"No se pudo abrir Mapas porque la app está en segundo plano, y las notificaciones de la app están desactivadas. La persona debe abrir la app y volver a pedirlo, o activar las notificaciones.", !posted);
+            }];
             return;
         }
         [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {

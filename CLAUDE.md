@@ -75,7 +75,7 @@ están en Objective-C.
 | `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
-| `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. |
+| `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
 | `LentesUI.swift` | Raíz y barra de pestañas flotante (Dispositivos / Galería / IA / Ajustes), componentes compartidos. |

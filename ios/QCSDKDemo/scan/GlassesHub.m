@@ -399,6 +399,13 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
 - (void)didState:(QCState)state {
     BOOL becameConnected = (state == QCStateConnected && self.state != QCStateConnected);
+    if (state != self.state) {
+        NSString *name = @{ @(QCStateUnbind): @"sin vincular", @(QCStateConnecting): @"conectando…",
+                            @(QCStateConnected): @"conectados", @(QCStateDisconnecting): @"desconectando…",
+                            @(QCStateDisconnected): @"desconectados" }[@(state)] ?: [NSString stringWithFormat:@"estado %ld", (long)state];
+        BOOL background = [UIApplication sharedApplication].applicationState != UIApplicationStateActive;
+        [self addLog:[NSString stringWithFormat:@"Lentes %@ (Bluetooth)%@", name, background ? @" — app en segundo plano" : @""]];
+    }
     self.state = state;
     self.deviceName = [QCCentralManager shared].connectedPeripheral.name;
     if (state != QCStateConnected) self.battery = -1;

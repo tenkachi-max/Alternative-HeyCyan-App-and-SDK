@@ -602,7 +602,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)audioRouteChanged:(NSNotification *)note {
     NSInteger reason = [note.userInfo[AVAudioSessionRouteChangeReasonKey] integerValue];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.busy) return;
+        // También sin pregunta en curso: sirve para saber si los lentes se desconectan (pitidos).
         NSString *before = self.lastLoggedRoute;
         [self logOutputRoute];
         if (![before isEqualToString:self.lastLoggedRoute]) {
@@ -1264,6 +1264,9 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
     [self setStatus:[[ClaudeTools shared] statusForTool:name]];
     [[ClaudeTools shared] runTool:name input:input completion:^(NSString *result, BOOL isError) {
         NSLog(@"[ClaudeBridge] herramienta %@ -> %@", name, result);
+        NSString *brief = result.length > 180 ? [[result substringToIndex:180] stringByAppendingString:@"…"] : result;
+        [self log:[NSString stringWithFormat:@"Herramienta %@%@: %@", name, isError ? @" (error)" : @"",
+                   [brief stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]];
         if (!isError) [self.actionsThisTurn addObject:result];
         [results addObject:@{ @"type": @"tool_result",
                               @"tool_use_id": toolId,

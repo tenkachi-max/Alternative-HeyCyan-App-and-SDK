@@ -8,6 +8,7 @@
 #import "AppDelegate.h"
 #import "ViewController.h"
 #import "SceneDelegate.h"
+#import "ClaudeTools.h"
 
 @interface AppDelegate ()
 
@@ -18,7 +19,8 @@
 
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    // Override point for customization after application launch.
+    // Notificaciones (abrir la ruta en Mapas) y lo que quedó pendiente con el iPhone bloqueado.
+    [[ClaudeTools shared] setUp];
     if (@available(iOS 13.0, *)) {
         // SceneDelegate will set up the window for iOS 13+
         return YES;

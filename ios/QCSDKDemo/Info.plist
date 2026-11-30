@@ -23,6 +23,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Para buscar lugares cerca tuyo cuando se lo pides a Claude, también con la app cerrada.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Para agregar eventos al calendario cuando se lo pides a Claude.</string>
 	<key>NSCalendarsUsageDescription</key>

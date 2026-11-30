@@ -5,12 +5,17 @@
 //
 
 #import <Foundation/Foundation.h>
+#import <UserNotifications/UserNotifications.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface ClaudeTools : NSObject
+/// También es el delegado de las notificaciones: al tocar "abrir la ruta" se abre Mapas.
+@interface ClaudeTools : NSObject <UNUserNotificationCenterDelegate>
 
 + (instancetype)shared;
+
+/// Llamar al abrir la app: toma las notificaciones y guarda lo que quedó pendiente.
+- (void)setUp;
 
 /// Definiciones de herramientas para la API de Claude.
 - (NSArray<NSDictionary *> *)toolDefinitions;
