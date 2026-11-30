@@ -427,6 +427,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         self.followUpAfterSpeech = NO;
         self.waitingForImage = NO;
         [self.waitTimer invalidate]; self.waitTimer = nil;
+        [self cancelPhotoWait];  // si llegaba una foto del gesto, no ponerse a escuchar después
         if (self.talking) [self stopTalking];
 
         self.busy = YES;
@@ -898,6 +899,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (self.recognizer.supportsOnDeviceRecognition) req.requiresOnDeviceRecognition = YES;
     self.request = req;
     self.listeningByData = YES;
+    // Primero la escucha y después la voz de los lentes: si la voz falla de inmediato (lentes
+    // desconectados), el aviso llega con la escucha ya abierta y se pasa al micrófono.
+    [self runRecognition:req followUp:followUp];
     __weak typeof(self) weakSelf = self;
     [[GlassesVoiceStream shared] startWithAudio:^(AVAudioPCMBuffer *buffer) {
         [req appendAudioPCMBuffer:buffer];
@@ -910,11 +914,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self finishListening];
             return;
         }
-        [self log:@"La voz por datos no funcionó: se usa el micrófono"];
+        [self log:[NSString stringWithFormat:@"La voz por datos no funcionó (%@): se usa el micrófono", reason]];
         [self cancelListening];
         [self startListeningFollowUp:followUp];
     }];
-    [self runRecognition:req followUp:followUp];
 }
 
 /// Reconocimiento de voz y temporizadores, igual para el micrófono y para la voz por datos.
