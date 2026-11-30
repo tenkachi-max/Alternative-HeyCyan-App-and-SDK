@@ -15,14 +15,22 @@ permissions:
 jobs:
   build-ipa:
     name: Compilar QCSDKDemo sin firmar y empaquetar .ipa
-    runs-on: macos-15
+    # Mac Intel: los Mac arm64 de GitHub (macos-15) quedaban horas en fila por falta de capacidad
+    # ("job was not acquired by Runner"). Para volver: runs-on: macos-15.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
+
+      - name: Elegir Xcode 16.4 (o el 16 más nuevo que haya)
+        run: |
+          if [ -d /Applications/Xcode_16.4.app ]; then x=/Applications/Xcode_16.4.app
+          else x=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1); fi
+          echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
+          echo "Usando $x"
 
       - name: Mostrar versión de Xcode
         run: xcodebuild -version

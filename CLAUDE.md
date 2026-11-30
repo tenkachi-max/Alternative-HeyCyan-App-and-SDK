@@ -54,7 +54,8 @@ la IA de HeyCyan. Está escrita en español de Chile.
    se compila**. Los `.h` que use Swift se agregan a `scan/Lentes-Bridging-Header.h`. Desde
    Objective-C se llama a Swift con `#import "QCSDKDemo-Swift.h"` (las clases deben ser
    `@objc`).
-2. `git push` a `main` dispara `.github/workflows/build-ipa.yml` (macOS, Xcode 16.4). Ese flujo
+2. `git push` a `main` dispara `.github/workflows/build-ipa.yml` (macOS Intel `macos-15-intel`,
+   Xcode 16.4; se cambió desde `macos-15` porque los Mac arm64 de GitHub no estaban disponibles). Ese flujo
    arma un `.ipa` sin firmar en el artefacto **QCSDKDemo-ipa**.
 3. `bash ios/scripts/wait_build.sh` espera esa compilación y, si falla, muestra los errores.
 4. Al terminar, dale al usuario el enlace de la compilación: Artifacts → QCSDKDemo-ipa → lo
