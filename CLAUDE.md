@@ -168,7 +168,13 @@ están en Objective-C.
   correcciones de voz, y pide a Claude TÍTULO/RESUMEN/PUNTOS CLAVE/PENDIENTES. Índice en
   `Grabaciones/indice.json`; pantalla `RecordingsView` (Galería → Grabaciones de audio); herramienta
   `buscar_grabaciones` (ClaudeTools llama al bloque `recordingSearch` que pone Swift). El registro
-  anota "Grabaciones: … audio leído (método)". Falta: bajarlas solas al detectar `audioCount` nuevo.
+  anota "Grabaciones: … audio leído (método)". **Probado (2026-12-01):** funciona de punta a punta.
+  El `.opus` de los lentes **no es Ogg**: son paquetes Opus de **40 bytes seguidos, sin cabecera**
+  (TOC `4b` = SILK WB 20 ms, rellenos con ceros), 16 kHz, ~2 KB/s (64 KB = 33 s) → lo lee la
+  estrategia "Opus de 40 bytes". Mientras graban, los lentes mandan "reporte tipo 11" cada 3 s.
+  Después de importar por Wi-Fi, los contadores de los lentes quedaron en 0 (los lentes borran lo
+  ya transferido). Transcripción: en línea si dura menos de 55 s (más precisa), en el iPhone si es
+  más larga. Falta: bajarlas solas al detectar `audioCount` nuevo.
 - **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
   llegaba una foto de IA por Bluetooth mezcló las dos (llegó "512×384" de 95 KB, dañada) y los
   lentes rechazaron Wi-Fi/foto con "modo 4" o "modo 1" (ocupados). Ahora `WiFiImporter` espera a

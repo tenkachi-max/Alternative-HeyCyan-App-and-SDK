@@ -150,7 +150,7 @@ final class RecordingStore: ObservableObject {
                         $0.playableFile = decoded.playable.lastPathComponent
                         $0.step = "Transcribiendo…"
                     }
-                    self.transcribe(id, file: decoded.playable)
+                    self.transcribe(id, file: decoded.playable, seconds: decoded.seconds)
                 }
             }
         }
@@ -166,15 +166,18 @@ final class RecordingStore: ObservableObject {
         processNext()
     }
 
-    private func transcribe(_ id: String, file: URL) {
+    private func transcribe(_ id: String, file: URL, seconds: Double) {
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "es-CL")) ?? SFSpeechRecognizer(locale: Locale(identifier: "es-ES"))
         guard let recognizer = recognizer else { finish(id, failed: "El reconocimiento de voz en español no está disponible."); return }
         SFSpeechRecognizer.requestAuthorization { status in
             DispatchQueue.main.async {
                 guard status == .authorized else { self.finish(id, failed: "Falta el permiso de reconocimiento de voz."); return }
                 let request = SFSpeechURLRecognitionRequest(url: file)
-                // En el iPhone no hay límite de largo (en línea corta a ~1 minuto).
-                if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+                // En línea entiende mejor, pero Apple lo corta a ~1 minuto: las grabaciones largas se
+                // transcriben en el iPhone (sin límite de largo).
+                let online = seconds < 55 && ClaudeBridge.serverRecognition()
+                if !online && recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+                self.log("\(id): transcribiendo \(online ? "en línea" : "en el iPhone")")
                 if #available(iOS 16.0, *) { request.addsPunctuation = true }
                 request.shouldReportPartialResults = false
                 request.contextualStrings = VoiceCorrections.shared().preferredWords()
@@ -265,7 +268,8 @@ final class RecordingStore: ObservableObject {
                     title = first.components(separatedBy: ":").dropFirst().joined(separator: ":").trimmingCharacters(in: .whitespaces)
                     lines.removeFirst()
                 }
-                let summary = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                var summary = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if summary.uppercased().hasPrefix("RESUMEN:") { summary = String(summary.dropFirst(8)).trimmingCharacters(in: .whitespaces) }
                 self.update(id) { $0.title = title.isEmpty ? "Grabación" : title; $0.summary = summary }
                 self.log("\(id): resumen listo («\(title)»)")
                 self.notifyReady(title: title)
