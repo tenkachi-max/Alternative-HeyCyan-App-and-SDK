@@ -471,9 +471,26 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 }
 
 - (void)takeAIPhoto {
+    [self takeAIPhotoWithQuality:[GlassesHub aiPhotoQuality]];
+}
+
+- (BOOL)sendAIPhotoQualityOnly:(NSInteger)quality {
+    if (self.state != QCStateConnected) {
+        [self addLog:@"Prueba de calidad: los lentes no están conectados"];
+        return NO;
+    }
+    uint8_t q = (uint8_t)MAX(0, MIN(255, quality));
+    uint8_t mode[5] = { 0x02, 0x01, 0x06, q, q };
+    BOOL sent = [self sendCommand:0x41 payload:[NSData dataWithBytes:mode length:5]];
+    [self addLog:sent ? [NSString stringWithFormat:@"Prueba: calidad %d enviada sola (sin disparo). Ahora haz la doble pulsación y mira la resolución", q]
+                      : @"Prueba de calidad: no encontré el canal de comandos"];
+    return sent;
+}
+
+- (void)takeAIPhotoWithQuality:(NSInteger)quality {
     if (self.state != QCStateConnected) return;
-    NSInteger quality = [GlassesHub aiPhotoQuality];
     if (quality < 0) { [self sdkTakeAIPhoto]; return; }
+    quality = MIN(255, quality);
     // Secuencia de la app oficial: modo foto de IA con la calidad (02 01 06 q q) y luego el disparo (02 01 01).
     uint8_t mode[5] = { 0x02, 0x01, 0x06, (uint8_t)quality, (uint8_t)quality };
     if (![self sendCommand:0x41 payload:[NSData dataWithBytes:mode length:5]]) {

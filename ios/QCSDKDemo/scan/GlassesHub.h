@@ -63,6 +63,11 @@ extern NSString * const GlassesHubDidChangeNotification;
 /// Calidad de la foto de IA pedida desde la app: -1 = como antes (la del SDK), o de 0 (instantánea)
 /// a 5 (detallada), los mismos niveles de "claridad" que usa la app oficial.
 @property (class, nonatomic) NSInteger aiPhotoQuality;
+/// Prueba: manda a los lentes solo el ajuste de calidad (02 01 06 q q), sin el disparo, para ver
+/// si la foto del gesto (doble pulsación) también sale con esa calidad. NO si no hay canal.
+- (BOOL)sendAIPhotoQualityOnly:(NSInteger)quality NS_SWIFT_NAME(sendAIPhotoQualityOnly(_:));
+/// Prueba: toma una foto de IA con cualquier calidad (también fuera de 0–5), sin guardar el ajuste.
+- (void)takeAIPhotoWithQuality:(NSInteger)quality NS_SWIFT_NAME(takeAIPhoto(quality:));
 - (void)unbind;
 
 @end

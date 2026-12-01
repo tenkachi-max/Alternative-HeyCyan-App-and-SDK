@@ -154,7 +154,13 @@ están en Objective-C.
   (-1 = como antes) lo hace con comandos propios; si en 4 s no llega "foto lista", vuelve al SDK.
   **Probado:** los lentes lo aceptan (responden `02 01 06 ff ff` y `02 01 01 00 06`). Con calidad
   5 llega **576×432 (~40 KB)** en vez de 512×384 (~30 KB): mejora modesta. Para fotos grandes
-  está la Foto HD por Wi-Fi. Falta saber si afecta a la foto del gesto (index 2).
+  está la Foto HD por Wi-Fi. El ajuste **no** se aplica a la foto del gesto (index 2): con
+  "Detallada" el gesto llegó en 384×288, otra vez en 576×432 (justo después de fotos de la app en
+  calidad 5) y antes en 512×384. Sospecha: los lentes recuerdan la última calidad recibida y la
+  pierden al reconectarse. Pruebas en Ajustes → Lentes → Foto de IA → "Pruebas":
+  `sendAIPhotoQualityOnly:` (solo `02 01 06 q q`, sin disparo) y `takeAIPhotoWithQuality:` con
+  niveles 6–10. Si la primera funciona, mandarla sola al conectar. Por Bluetooth la foto llega a
+  ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 12 s,
   `waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
