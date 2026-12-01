@@ -51,6 +51,8 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong, nullable) NSDate *calibrationStepAt;
 @property (nonatomic, assign) NSUInteger calibrationStep;
 @property (nonatomic, copy, nullable) void (^calibrationCompletion)(NSString *summary);
+@property (nonatomic, assign) NSInteger calibrationRetries;
+@property (nonatomic, strong, nullable) NSDate *glassesBusyUntil;   // los lentes rechazaron una foto (modo voz)
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -174,6 +176,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     for (NSData *d in datas) {
         // Solo paquetes cortos: los largos son trozos de fotos y llenarían el registro.
         if (d.length > 40) continue;
+        [self checkModeReply:d];
         [self addLog:[NSString stringWithFormat:@"%@ | %@", name, [self hex:d]]];
     }
 }
@@ -183,6 +186,30 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 - (NSTimeInterval)secondsSinceLastPhotoChunk {
     if (self.photoChunks == 0 || !self.lastChunkAt) return -1;
     return [[NSDate date] timeIntervalSinceDate:self.lastChunkAt];
+}
+
+/// Respuesta de los lentes al cambio de modo: `bc 41 … 02 01 <modo> <ok> <modo actual>`. "ff" es
+/// aceptado; "00" es rechazado porque están en otro modo (probado: después de cada foto de IA los
+/// lentes pasan solos al modo voz (7) unos segundos y rechazan la siguiente foto con "00 07").
+- (void)checkModeReply:(NSData *)d {
+    const uint8_t *b = d.bytes;
+    if (d.length < 11 || b[0] != 0xBC || b[1] != 0x41 || b[6] != 0x02 || b[7] != 0x01) return;
+    if (b[8] != 0x06 || b[9] != 0x00) return;  // solo nos interesa "foto de IA rechazada"
+    uint8_t current = b[10];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.glassesBusyUntil = [NSDate dateWithTimeIntervalSinceNow:4];
+        [self addLog:[NSString stringWithFormat:@"Los lentes rechazaron la foto: están en el modo %d (voz)", current]];
+        if (self.calibrating && self.calibrationCurrent && self.calibrationRetries < 3) {
+            self.calibrationRetries++;
+            NSArray<NSNumber *> *combo = self.calibrationCurrent;
+            self.calibrationCurrent = nil;
+            [self.calibrationQueue insertObject:combo atIndex:0];
+            [self addLog:@"Calibración: se repite en 4 s"];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self calibrationNext];
+            });
+        }
+    });
 }
 
 - (void)photoChunkArrived {
@@ -605,7 +632,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     NSString *line = [NSString stringWithFormat:@"%@,%@ → %@", combo[0], combo[1], result];
     [self.calibrationResults addObject:line];
     [self addLog:[@"Calibración: " stringByAppendingString:line]];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    self.calibrationRetries = 0;
+    // Después de cada foto los lentes quedan unos segundos en modo voz y rechazan la siguiente.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self calibrationNext];
     });
 }

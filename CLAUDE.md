@@ -214,7 +214,15 @@ están en Objective-C.
   4 → 640×480, 65 KB, 12 s. El día anterior 5 daba 576×432 con solo 27–42 KB (3,9–6,3 s): la
   compresión cambió. Hipótesis: `02 01 06 <a> <b>` = tamaño y compresión. "Buscar la mejor foto
   rápida" (`runPhotoCalibration:`) prueba 4,0 · 4,2 · 5,0 · 5,2 · 3,0 · 4,4 y termina con la
-  calidad elegida; anota resolución, KB y segundos de cada una. Por Bluetooth la foto llega a
+  calidad elegida; anota resolución, KB y segundos de cada una. **Probado (calibración 1):** casi
+  todas "no llegó en 25 s": después de cada foto los lentes pasan solos al **modo voz (7)** unos
+  segundos (`bc 41 … 02 01 07 ff ff`, más `bc 45 02 00 c2 40 07 01` cada segundo, y al salir
+  `02 01 0b ff 07`) y rechazan la foto siguiente con `02 01 06 00 07` (el 4.º byte `00` = rechazado,
+  el 5.º = modo actual; `ff ff` = aceptado). `checkModeReply:` lo detecta, lo anota y la calibración
+  repite el paso en 4 s; entre pasos espera 8 s. `bc fd …` son paquetes del canal de imagen (el
+  último trae el final del JPEG `ff d9`). Ese día 2,2 dio 384×288 con **67 KB** (en la mañana 26 KB):
+  la compresión que guardan los lentes sigue subiendo; idea: restablecerla sacando una foto de IA
+  desde la app oficial HeyCyan. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto
