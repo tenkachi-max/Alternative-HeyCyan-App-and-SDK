@@ -168,7 +168,14 @@ están en Objective-C.
   (17408–29696 en vez de 5888–9472) y más de 80 trozos en 13 s sin terminar: parecen fotos más
   grandes (¿`count` × 4 ≈ bytes?). Falta ver la resolución de una que llegue completa. Por eso las
   esperas de foto ya no son fijas: `checkPhotoWait` espera mientras sigan llegando trozos (máx.
-  45 s) y `GlassesHub` ya no pide otra foto si una se detuvo a medias. Por Bluetooth la foto llega a
+  45 s) y `GlassesHub` ya no pide otra foto si una se detuvo a medias. **Confirmado:** `count` × ~3,9
+  ≈ bytes de la foto (16640 → 64852 bytes). Con calidad 4 llegó **640×480, 65 KB, 65 trozos en
+  11,9 s** (~1 KB por trozo, ~5,5 KB/s). En el proyecto Android, 5 = "Detailed (WiFi)" y 4 = la más
+  alta para BLE; aquí la 5 ya no se ofrece (se guarda como 3) y la recomendada es 3 ("Fina").
+  `restoreFastPhotos` saca una "foto de ajuste" con la calidad elegida que no se le pregunta a la
+  IA (y se ignora el botón automático que la sigue). Además, al empezar a escuchar por datos con
+  una foto a medias, los lentes mandan solos un "botón de voz" ~1 s después: se ignora (si no,
+  cortaba la conversación y el respaldo pedía otra foto, en bucle). Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto

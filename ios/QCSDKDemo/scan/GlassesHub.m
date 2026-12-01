@@ -41,6 +41,8 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, assign) BOOL slowPhotoLogged;
 @property (nonatomic, strong) NSDate *aiPhotoRequestedAt;
 @property (nonatomic, strong) NSDate *lastPhotoFailedAt;
+@property (nonatomic, strong, nullable) NSDate *silentPhotoRequestedAt;  // foto de ajuste en curso
+@property (nonatomic, strong, nullable) NSDate *lastSilentPhotoAt;       // llegó la foto de ajuste
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -259,6 +261,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         // Algunos lentes mandan también el "soltar" (valor 0): solo reaccionamos a la activación.
         id value = report[@"value"] ?: report[@"state"] ?: report[@"status"];
         if (value && [value respondsToSelector:@selector(integerValue)] && [value integerValue] == 0) return @"botón de IA (fin)";
+        if ([self silentPhotoActive] ||
+            (self.lastSilentPhotoAt && [[NSDate date] timeIntervalSinceDate:self.lastSilentPhotoAt] < 4)) {
+            return @"botón automático de la foto de ajuste (se ignora)";
+        }
         // Solo se filtran avisos duplicados casi simultáneos: con 2,5 s, apretar para terminar y de
         // nuevo para empezar otra conversación se ignoraba.
         if (self.lastVoiceTrigger && [[NSDate date] timeIntervalSinceDate:self.lastVoiceTrigger] < 1.0) return @"botón de IA (repetido)";
@@ -286,6 +292,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
             self.firstChunkAt = nil;
             self.slowPhotoLogged = NO;
         });
+        if ([self silentPhotoActive]) return @"FOTO DE AJUSTE";  // no se le pregunta a la IA
         // Empieza a escucharte de inmediato mientras la foto se transfiere.
         [[ClaudeBridge shared] photoIncoming];
 
@@ -463,7 +470,10 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 + (NSInteger)aiPhotoQuality {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:kAIPhotoQualityKey];
     NSInteger q = v ? [v integerValue] : -1;
-    return (q >= 0 && q <= 5) ? q : -1;
+    // "Detallada" es para Wi-Fi. Probado: ahora con 5 llegan ~100 KB (20 s) y con 4, 640×480 de
+    // 65 KB (12 s). Se usa 3 ("Fina") como punto de partida rápido.
+    if (q == 5) return 3;
+    return (q >= 0 && q <= 4) ? q : -1;
 }
 
 + (void)setAiPhotoQuality:(NSInteger)quality {
@@ -512,6 +522,21 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     [self addLog:sent ? [NSString stringWithFormat:@"Prueba: calidad %d enviada sola (sin disparo). Ahora haz la doble pulsación y mira la resolución", q]
                       : @"Prueba de calidad: no encontré el canal de comandos"];
     return sent;
+}
+
+/// ¿Hay una foto de ajuste en camino? (no se le pregunta a la IA)
+- (BOOL)silentPhotoActive {
+    return self.silentPhotoRequestedAt && [[NSDate date] timeIntervalSinceDate:self.silentPhotoRequestedAt] < 45;
+}
+
+- (BOOL)restoreFastPhotos {
+    if (self.state != QCStateConnected) return NO;
+    self.silentPhotoRequestedAt = [NSDate date];
+    NSInteger q = [GlassesHub aiPhotoQuality];
+    if (q < 0) q = 3;
+    [self addLog:[NSString stringWithFormat:@"Restablecer fotos rápidas: foto de ajuste con calidad %ld (no se le pregunta a la IA)", (long)q]];
+    [self takeAIPhotoWithQuality:q];
+    return YES;
 }
 
 - (void)takeAIPhotoWithQuality:(NSInteger)quality {
@@ -662,8 +687,16 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         self.lastImageAt = [NSDate date];
         UIImage *image = [UIImage imageWithData:jpeg];
         NSString *size = image ? [NSString stringWithFormat:@"%.0f×%.0f; ", image.size.width * image.scale, image.size.height * image.scale] : @"";
-        [self addLog:[NSString stringWithFormat:@"Foto de IA recibida (%@%lu bytes; %@)%@", size,
+        BOOL silent = [self silentPhotoActive];
+        [self addLog:[NSString stringWithFormat:@"%@ (%@%lu bytes; %@)%@", silent ? @"Foto de ajuste recibida" : @"Foto de IA recibida", size,
                       (unsigned long)jpeg.length, [self transferSummary], complete ? @"" : @" POSIBLEMENTE INCOMPLETA"]];
+        if (silent) {
+            self.silentPhotoRequestedAt = nil;
+            self.lastSilentPhotoAt = [NSDate date];
+            [self addLog:@"Listo: haz la doble pulsación y revisa que la foto llegue en unos 5 s"];
+            [self notify];
+            return;
+        }
         [[ClaudeBridge shared] handleGlassesImage:jpeg];
         [self notify];
     });

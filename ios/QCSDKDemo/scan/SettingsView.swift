@@ -423,16 +423,15 @@ struct PhotoQualityView: View {
         (0, "Instantánea", "La más rápida y liviana."),
         (1, "Rápida", ""),
         (2, "Fluida", ""),
-        (3, "Fina", ""),
-        (4, "Más clara", "La que usa la app oficial por defecto."),
-        (5, "Detallada", "La más nítida; tarda más en llegar."),
+        (3, "Fina (recomendada)", "Buen equilibrio entre nitidez y rapidez."),
+        (4, "Más clara", "640×480; tarda unos 12 s en llegar."),
     ]
 
     static func name(_ value: Int) -> String { levels.first { $0.0 == value }?.1 ?? "Como antes" }
 
     var body: some View {
         List {
-            Section(footer: Text("Experimental: son los mismos niveles de \"claridad\" de la app oficial. Se aplica a las fotos de IA que pide la app (botón de foto en la app). Mira en Eventos de los lentes la resolución que llega (por ejemplo \"Foto de IA recibida (1280×960; …)\"). Si los lentes no responden, la app pide la foto como antes.")) {
+            Section(footer: Text("Son los niveles de \"claridad\" de la app oficial para Bluetooth. Se aplica a las fotos que pide la app. \"Detallada\" ya no está: es para Wi-Fi y por Bluetooth tardaba 15 a 20 s. Para leer letra chica o ver mucho detalle usa la Foto HD.")) {
                 ForEach(Self.levels.indices, id: \.self) { index in
                     let level = Self.levels[index]
                     Button {
@@ -452,13 +451,11 @@ struct PhotoQualityView: View {
                     }
                 }
             }
-            Section(header: Text("Pruebas"),
-                    footer: Text("Manda a los lentes solo la calidad elegida (o \"Detallada\" si está en \"Como antes\"), sin sacar foto. Después haz la doble pulsación y mira en Eventos de los lentes si la foto llega más grande (576×432 en vez de 384×288 o 512×384). Los niveles sobre \"Detallada\" ya se probaron: los lentes no logran sacar la foto.")) {
-                Button("Aplicar calidad a la foto del gesto") {
-                    let level = quality >= 0 ? quality : 5
-                    let sent = GlassesHub.shared().sendAIPhotoQualityOnly(level)
-                    testResult = sent ? "Enviado (\(Self.name(level))). Ahora haz la doble pulsación en los lentes."
-                                      : "No se pudo enviar: revisa que los lentes estén conectados."
+            Section(footer: Text("Si la foto de la doble pulsación tarda mucho en llegar (más de 10 s), toca aquí: los lentes sacan una foto de ajuste con la calidad elegida arriba (no se le pregunta a la IA) y recuerdan esa calidad. Después prueba la doble pulsación.")) {
+                Button("Restablecer fotos rápidas") {
+                    testResult = GlassesHub.shared().restoreFastPhotos()
+                        ? "Foto de ajuste pedida. Espera unos segundos y haz la doble pulsación."
+                        : "No se pudo: revisa que los lentes estén conectados."
                 }
                 if !testResult.isEmpty {
                     Text(testResult).font(.system(size: 14)).foregroundColor(Theme.textSecondary)

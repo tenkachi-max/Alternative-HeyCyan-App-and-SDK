@@ -65,11 +65,16 @@ extern NSString * const GlassesHubDidChangeNotification;
 - (void)runFeatureTest:(NSString *)name completion:(void (^)(NSString *result))completion NS_SWIFT_NAME(runFeatureTest(_:completion:));
 
 /// Calidad de la foto de IA pedida desde la app: -1 = como antes (la del SDK), o de 0 (instantánea)
-/// a 5 (detallada), los mismos niveles de "claridad" que usa la app oficial.
+/// a 4 (más clara), los niveles de "claridad" de la app oficial para Bluetooth. El 5 ("detallada")
+/// es para Wi-Fi: por Bluetooth la foto pesa 3–4 veces más y tarda 15–20 s, así que se usa 4.
 @property (class, nonatomic) NSInteger aiPhotoQuality;
-/// Prueba: manda a los lentes solo el ajuste de calidad (02 01 06 q q), sin el disparo, para ver
-/// si la foto del gesto (doble pulsación) también sale con esa calidad. NO si no hay canal.
+/// Manda a los lentes solo el ajuste de calidad (02 01 06 q q). Ojo: los lentes igual sacan una
+/// foto con eso. NO si no hay canal.
 - (BOOL)sendAIPhotoQualityOnly:(NSInteger)quality NS_SWIFT_NAME(sendAIPhotoQualityOnly(_:));
+/// Saca una "foto de ajuste" con la calidad elegida (3 si está en "como antes") que NO se le
+/// pregunta a la IA: los lentes recuerdan esa calidad y la foto del gesto vuelve a ser liviana.
+/// NO si los lentes no están conectados.
+- (BOOL)restoreFastPhotos;
 /// Prueba: toma una foto de IA con cualquier calidad (también fuera de 0–5), sin guardar el ajuste.
 - (void)takeAIPhotoWithQuality:(NSInteger)quality NS_SWIFT_NAME(takeAIPhoto(quality:));
 - (void)unbind;
