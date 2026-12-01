@@ -43,7 +43,7 @@ struct PhaseIcon: View {
     let phase: String
     var body: some View {
         Image(systemName: symbol(for: phase))
-            .foregroundColor(tint(for: phase))
+            .foregroundColor(phaseColor(for: phase))
     }
 }
 
@@ -53,10 +53,10 @@ struct LentesLockScreenView: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().fill(tint(for: state.phase).opacity(0.2)).frame(width: 44, height: 44)
+                Circle().fill(phaseColor(for: state.phase).opacity(0.2)).frame(width: 44, height: 44)
                 Image(systemName: symbol(for: state.phase))
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(tint(for: state.phase))
+                    .foregroundColor(phaseColor(for: state.phase))
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
