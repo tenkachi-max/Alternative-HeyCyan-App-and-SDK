@@ -378,7 +378,7 @@ struct VoiceCorrectionsView: View {
                     }
                 }
                 .onDelete { offsets in
-                    for i in offsets.sorted(by: >) { VoiceCorrections.shared().remove(at: i) }
+                    for i in offsets.sorted(by: >) { VoiceCorrections.shared().remove(at: UInt(i)) }
                     reload()
                 }
             }
