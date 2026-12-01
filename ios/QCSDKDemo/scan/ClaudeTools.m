@@ -215,6 +215,10 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
            @"description": @"Dice dónde y cuándo se desconectaron los lentes por última vez (la app guarda la ubicación del iPhone en ese momento). Úsala cuando la persona pregunte dónde dejó sus lentes o dónde están. Si quiere ir a buscarlos, usa abrir_ruta con las coordenadas que entrega.",
            @"input_schema": @{ @"type": @"object", @"properties": @{} } },
 
+        @{ @"name": @"foto_hd",
+           @"description": @"Saca una foto en alta resolución (8 megapíxeles) con la cámara de los lentes, la baja por Wi-Fi y te la entrega para que la mires. Tarda unos 20 a 40 segundos. Úsala cuando la persona pida mirar algo en alta calidad o con más detalle, o cuando la foto que tienes no alcance para leer texto chico (etiquetas, menús, documentos). Antes de usarla, avisa en una frase corta que vas a sacar una foto en alta calidad y que tarda unos segundos.",
+           @"input_schema": @{ @"type": @"object", @"properties": @{} } },
+
         @{ @"name": @"buscar_grabaciones",
            @"description": @"Busca en las grabaciones de audio que la persona hizo con los lentes (reuniones, clases, conversaciones, notas de voz): devuelve título, fecha, resumen y la transcripción. Úsala cuando pregunte qué se dijo, qué se acordó o qué quedó pendiente en una grabación, reunión o clase. Sin consulta, entrega las más recientes.",
            @"input_schema": @{
@@ -253,6 +257,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if ([name isEqualToString:@"abrir_ruta"]) return @"Abriendo Mapas…";
     if ([name isEqualToString:@"guardar_memoria"]) return @"Guardando en la memoria…";
     if ([name isEqualToString:@"buscar_grabaciones"]) return @"Buscando en tus grabaciones…";
+    if ([name isEqualToString:@"foto_hd"]) return @"Sacando una foto en alta calidad…";
     if ([name isEqualToString:@"ubicacion_lentes"]) return @"Buscando dónde quedaron los lentes…";
     if ([name isEqualToString:@"buscar_memoria"]) return @"Buscando en la memoria…";
     if ([name isEqualToString:@"borrar_memoria"]) return @"Borrando de la memoria…";
@@ -273,6 +278,15 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         [self searchPlaces:input completion:done];
     } else if ([name isEqualToString:@"abrir_ruta"]) {
         [self openRoute:input completion:done];
+    } else if ([name isEqualToString:@"foto_hd"]) {
+        void (^capture)(void (^)(NSData *, NSString *)) = self.hdPhotoCapture;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!capture) { done(@"La foto HD no está disponible en esta versión.", YES); return; }
+            capture(^(NSData *jpeg, NSString *message) {
+                self.pendingToolImage = jpeg;
+                done(message, jpeg == nil);
+            });
+        });
     } else if ([name isEqualToString:@"buscar_grabaciones"]) {
         NSString *query = [self stringFrom:input key:@"consulta"];
         NSString *(^search)(NSString *) = self.recordingSearch;

@@ -21,6 +21,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Búsqueda en las grabaciones de audio (la pone RecordingStore, en Swift, al abrir la app).
 @property (nonatomic, copy, nullable) NSString *(^recordingSearch)(NSString *query);
+/// Foto HD por Wi-Fi para la IA (la pone Swift, HDPhotoTool). completion(jpeg o nil, mensaje).
+@property (nonatomic, copy, nullable) void (^hdPhotoCapture)(void (^completion)(NSData * _Nullable jpeg, NSString *message));
+/// Foto que dejó la herramienta foto_hd: ClaudeBridge la manda a la IA junto con el resultado.
+@property (nonatomic, strong, nullable) NSData *pendingToolImage;
 
 /// Llamar al abrir la app: toma las notificaciones y guarda lo que quedó pendiente.
 - (void)setUp;

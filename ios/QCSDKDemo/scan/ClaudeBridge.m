@@ -1283,6 +1283,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "y confirma en una frase corta qué guardaste (por ejemplo: lo guardé en tu memoria y te dejé un recordatorio). "
              "Si pregunta algo que te pidió recordar (dónde estacioné, dónde dejé algo), responde con la memoria, diciendo también cuándo lo guardó si sirve; "
              "si no está en la lista de la memoria, búscalo con buscar_memoria. Si dice olvida o borra algo, usa borrar_memoria. "
+             "Si pide mirar algo en alta calidad o con más detalle, o si la foto que tienes no alcanza para leer texto chico, usa foto_hd (antes avisa en una frase corta que tarda unos segundos). "
+             "Si pregunta qué se dijo o acordó en una grabación, reunión o clase, usa buscar_grabaciones. "
              "Si pregunta dónde dejó sus lentes, usa ubicacion_lentes: di cuándo y cerca de dónde se desconectaron, y ofrece la ruta (abrir_ruta con las coordenadas). "
              "Después de responder, el micrófono queda abierto unos segundos, así que la persona puede contestarte directamente. "
              "Responde en español de Chile como un experto que habla con confianza: entrega información concreta y útil "
@@ -1344,7 +1346,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     self.currentEffort = image ? @"medium" : @"low";
     // Si no va foto, decirlo explícitamente para que el modelo no describa fotos anteriores.
     NSString *sentQuestion = image ? question
-        : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, pídeme que haga el gesto de foto.]"];
+        : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, usa foto_hd o pídeme que haga el gesto de foto.]"];
     if (self.pendingAlternatives.length) {
         sentQuestion = [NSString stringWithFormat:@"%@\n%@", sentQuestion, self.pendingAlternatives];
         self.pendingAlternatives = nil;
@@ -1705,7 +1707,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (!self.silentAnswer && self.pendingSpeech.length) [self speakReadySentences:YES];
     NSString *clean = [self cleanForSpeech:self.answerText];
     if (clean.length == 0) clean = @"Listo.";
-    [self recordAnswer:clean question:question image:image];
+    [self recordAnswer:clean question:question image:(image ?: self.currentImage)];  // también la foto HD de foto_hd
     NSLog(@"[ClaudeBridge] respuesta: %@", clean);
     [self logTimings];
 
@@ -1852,16 +1854,30 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         NSString *brief = result.length > 180 ? [[result substringToIndex:180] stringByAppendingString:@"…"] : result;
         [self log:[NSString stringWithFormat:@"Herramienta %@%@: %@", name, isError ? @" (error)" : @"",
                    [brief stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]];
-        if (!isError) [self.actionsThisTurn addObject:result];
+        // La foto HD va a la IA dentro del resultado de la herramienta (imagen + texto).
+        NSData *image = nil;
+        if ([name isEqualToString:@"foto_hd"]) {
+            image = [ClaudeTools shared].pendingToolImage;
+            [ClaudeTools shared].pendingToolImage = nil;
+        }
+        if (!isError && !image) [self.actionsThisTurn addObject:result];
+        id content = result.length ? result : @"(sin resultado)";
+        if (image) {
+            content = @[ @{ @"type": @"image", @"source": @{ @"type": @"base64", @"media_type": [self mediaTypeForImage:image],
+                                                              @"data": [image base64EncodedStringWithOptions:0] } },
+                         @{ @"type": @"text", @"text": content } ];
+            self.currentImage = image;   // queda guardada junto a la respuesta en el historial
+        }
         [results addObject:@{ @"type": @"tool_result",
                               @"tool_use_id": toolId,
-                              @"content": result.length ? result : @"(sin resultado)",
+                              @"content": content,
                               @"is_error": @(isError) }];
         [self runToolCalls:calls index:i + 1 results:results token:token completion:completion];
     };
     // Seguro: si una herramienta no contesta (permiso sin responder, Mapas o ubicación trabados),
     // la respuesta sigue igual en vez de quedarse "trabajando" para siempre.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSTimeInterval limit = [name isEqualToString:@"foto_hd"] ? 100 : 25;  // la foto HD usa el Wi-Fi: tarda más
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(limit * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (answered) return;
         finish(@"La herramienta no respondió a tiempo. Dile a la persona que no se pudo completar y que lo intente de nuevo.", YES);
     });

@@ -104,6 +104,7 @@ están en Objective-C.
 | `VoiceCorrections.h/.m` | Correcciones de voz que enseña el usuario en el chat ("de → a"), aplicadas a cada frase escuchada. |
 | `RecordingStore.swift` / `RecordingsView.swift` | Grabaciones de audio de los lentes: convertir, transcribir, resumir con Claude, lista y detalle. |
 | `AutoRecordingImporter.swift` | Baja sola la grabación nueva de los lentes por Wi-Fi (o al abrir la app). |
+| `HDPhotoTool.swift` | Herramienta `foto_hd` de la IA: Foto HD por Wi-Fi sin pantalla, entregada a Claude. |
 | `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
 | `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
@@ -181,6 +182,11 @@ están en Objective-C.
   `GlassesHub` publica `GlassesHubNewRecordingNotification`; si la app está en pantalla y el
   asistente libre, corre un `WiFiImporter` sin interfaz (importa todo lo nuevo); si está en segundo
   plano, queda pendiente hasta abrir la app. La transcripción tiene un seguro de tiempo.
+- **Triple pulsación:** probado, los lentes no mandan nada (ni reporte ni paquete). En su lugar, la
+  IA tiene la herramienta **`foto_hd`** (`HDPhotoTool.swift`): "mira esto en alta calidad" o cuando
+  la foto normal no alcanza; corre `WiFiImporter` sin pantalla, espera internet y la foto va a la IA
+  **dentro del `tool_result`** (bloque image + texto; `ClaudeTools.pendingToolImage`). Límite de la
+  herramienta: 100 s (las demás 25 s). Con la app en segundo plano puede no conectarse al Wi-Fi.
 - Batería: los lentes mandan "reporte tipo 5" (`value`, `charging`) cada cierto rato; ahora se usa
   para mostrar la batería (antes solo se leía al conectar y, si fallaba, la app no la mostraba).
 - **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
