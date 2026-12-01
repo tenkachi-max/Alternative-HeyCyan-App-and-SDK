@@ -174,7 +174,8 @@ están en Objective-C.
   estrategia "Opus de 40 bytes". Mientras graban, los lentes mandan "reporte tipo 11" cada 3 s.
   Después de importar por Wi-Fi, los contadores de los lentes quedaron en 0 (los lentes borran lo
   ya transferido). Transcripción: en línea si dura menos de 55 s (más precisa), en el iPhone si es
-  más larga. Falta: bajarlas solas al detectar `audioCount` nuevo.
+  más larga. El usuario confirmó que preguntarle a la IA por una grabación funciona
+  (`buscar_grabaciones`). Falta: bajarlas solas al detectar `audioCount` nuevo.
 - **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
   llegaba una foto de IA por Bluetooth mezcló las dos (llegó "512×384" de 95 KB, dañada) y los
   lentes rechazaron Wi-Fi/foto con "modo 4" o "modo 1" (ocupados). Ahora `WiFiImporter` espera a
