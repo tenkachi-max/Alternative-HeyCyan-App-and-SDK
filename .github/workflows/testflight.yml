@@ -17,6 +17,7 @@ on:
       - ios/QCSDKDemo.xcodeproj/**
       - ios/LentesWidget/**
       - ios/LentesWidget-Info.plist
+      - ios/scripts/asc_signing.py
       - ios/QCSDK.framework/**
 
 permissions:
@@ -94,6 +95,10 @@ jobs:
           printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
           echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
 
+      - name: Preparar la firma (certificado y perfiles nuevos por la API de Apple)
+        if: steps.check.outputs.ok == 'true'
+        run: python3 ios/scripts/asc_signing.py setup
+
       - name: Compilar y firmar (archivo para App Store Connect)
         if: steps.check.outputs.ok == 'true'
         run: >-
@@ -104,13 +109,12 @@ jobs:
           -sdk iphoneos
           -destination 'generic/platform=iOS'
           -archivePath "$RUNNER_TEMP/LentesIA.xcarchive"
-          -allowProvisioningUpdates
-          -authenticationKeyPath "$ASC_KEY_PATH"
-          -authenticationKeyID "$ASC_KEY_ID"
-          -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           DEVELOPMENT_TEAM="$TEAM_ID"
-          CODE_SIGN_STYLE=Automatic
+          CODE_SIGN_STYLE=Manual
+          CODE_SIGN_IDENTITY="Apple Distribution"
           LENTES_APP_ID="$BUNDLE_ID"
+          LENTES_APP_PROFILE="$LENTES_APP_PROFILE"
+          LENTES_WIDGET_PROFILE="$LENTES_WIDGET_PROFILE"
           CURRENT_PROJECT_VERSION="${{ github.run_number }}"
           ENABLE_USER_SCRIPT_SANDBOXING=NO
           "WARNING_CFLAGS=\$(inherited) -Werror=incomplete-implementation"
@@ -127,7 +131,13 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>upload</string>
             <key>teamID</key><string>$TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>$BUNDLE_ID</key><string>$LENTES_APP_PROFILE</string>
+              <key>$BUNDLE_ID.widget</key><string>$LENTES_WIDGET_PROFILE</string>
+            </dict>
             <key>uploadSymbols</key><true/>
           </dict>
           </plist>
@@ -136,11 +146,14 @@ jobs:
             -archivePath "$RUNNER_TEMP/LentesIA.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
           echo "Subida la compilación ${{ github.run_number }}: aparece en TestFlight en unos 10–30 minutos."
+
+      - name: Revocar el certificado y borrar los perfiles de esta subida
+        if: always() && steps.check.outputs.ok == 'true'
+        run: python3 ios/scripts/asc_signing.py cleanup
 
       - name: Borrar la clave
         if: always()
