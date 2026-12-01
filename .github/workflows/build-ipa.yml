@@ -7,6 +7,8 @@ on:
       - .github/workflows/build-ipa.yml
       - ios/QCSDKDemo/**
       - ios/QCSDKDemo.xcodeproj/**
+      - ios/LentesWidget/**
+      - ios/LentesWidget-Info.plist
       - ios/QCSDK.framework/**
 
 permissions:

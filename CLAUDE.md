@@ -73,6 +73,13 @@ la IA de HeyCyan. Está escrita en español de Chile.
    `github.run_number`. Al pasar a TestFlight la app es **otra app** (otro bundle id): la clave de
    la API se vuelve a escribir y la memoria se pasa con Ajustes → Asistente → Memoria → Copiar/Pegar.
 
+6. Bundle id: la app y la extensión usan `LENTES_APP_ID` (app = `$(LENTES_APP_ID)`, extensión =
+   `$(LENTES_APP_ID).widget`; mismo valor de antes). TestFlight sobrescribe `LENTES_APP_ID`, nunca
+   `PRODUCT_BUNDLE_IDENTIFIER` (si no, la extensión quedaría con el mismo id que la app).
+   `QCSDKDemo.entitlements` trae Hotspot, Wi-Fi info y Time Sensitive (Sideloadly los quita).
+   Recordatorios urgentes (`ClaudeTools.urgentReminders`): con hora, la alarma la da la app con una
+   notificación `TimeSensitive` en vez de la alarma de Recordatorios (si no hay permiso, alarma normal).
+
 Los mensajes de commit van en español y describen qué cambia para el usuario.
 
 ## Arquitectura
@@ -93,6 +100,7 @@ están en Objective-C.
 | `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
+| `LiveActivityController.swift` + `ios/LentesWidget/` | Estado en la pantalla bloqueada y Dynamic Island (actividad en vivo, iOS 16.2+). La extensión `LentesWidget` (objetivo propio en el proyecto, `LentesWidget-Info.plist`) dibuja; `LentesActivityAttributes.swift` está **duplicado idéntico** en `scan/` y en `LentesWidget/`. Solo se puede empezar con la app en pantalla; se actualiza en segundo plano con cada cambio de estado. |
 | `LentesCore.swift` | Tema visual, `GlassesModel` y `AssistantModel` (los ObservableObject que envuelven a los servicios), utilidades de imagen. |
 | `LentesUI.swift` | Raíz y barra de pestañas flotante (Dispositivos / Galería / IA / Ajustes), componentes compartidos. |
 | `DevicesView.swift` | Inicio: estado de los lentes y acciones rápidas. |

@@ -41,6 +41,7 @@
 		CB4000172F00000100CB0001 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = CB4000132F00000100CB0001 /* MWDATCamera */; };
 		CB4000192F00000100CB0001 /* MentraBluetoothSDK in Frameworks */ = {isa = PBXBuildFile; productRef = CB4000152F00000100CB0001 /* MentraBluetoothSDK */; };
 		CT3000012F00000100CT0001 /* CyanBridgeKMPHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CT3000022F00000100CT0001 /* CyanBridgeKMPHostTests.swift */; };
+		LW1000012F00000100LW0001 /* LentesWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = LW1000022F00000100LW0001 /* LentesWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -50,6 +51,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = CB2000092F00000100CB0001;
 			remoteInfo = CyanBridgeKMPHost;
+		};
+		LW1000042F00000100LW0001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA13134F2E2F903500B03938 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = LW1000102F00000100LW0001;
+			remoteInfo = LentesWidget;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -97,6 +105,8 @@
 		CB4000072F00000100CB0001 /* SdkGlassesSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SdkGlassesSetup.swift; sourceTree = "<group>"; };
 		CT3000022F00000100CT0001 /* CyanBridgeKMPHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CyanBridgeKMPHostTests.swift; sourceTree = "<group>"; };
 		CT3000032F00000100CT0001 /* CyanBridgeKMPHostTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = file; path = CyanBridgeKMPHostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		LW1000022F00000100LW0001 /* LentesWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LentesWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		LW1000032F00000100LW0001 /* LentesWidget-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "LentesWidget-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -118,7 +128,26 @@
 			path = scan;
 			sourceTree = "<group>";
 		};
+		LW1000062F00000100LW0001 /* LentesWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = LentesWidget;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		LW1000072F00000100LW0001 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				LW1000012F00000100LW0001 /* LentesWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		AA1313542E2F903500B03938 /* Frameworks */ = {
@@ -148,6 +177,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		LW1000082F00000100LW0001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -162,6 +198,8 @@
 			isa = PBXGroup;
 			children = (
 				AA1313842E2F904500B03938 /* QCSDKDemo */,
+				LW1000062F00000100LW0001 /* LentesWidget */,
+				LW1000032F00000100LW0001 /* LentesWidget-Info.plist */,
 				CB2000042F00000100CB0001 /* CyanBridgeKMPHost */,
 				CT3000042F00000100CT0001 /* CyanBridgeKMPHostTests */,
 				AA13138D2E2F915600B03938 /* Frameworks */,
@@ -173,6 +211,7 @@
 			isa = PBXGroup;
 			children = (
 				AA1313572E2F903500B03938 /* QCSDKDemo.app */,
+				LW1000022F00000100LW0001 /* LentesWidget.appex */,
 				CB2000032F00000100CB0001 /* CyanBridgeKMPHost.app */,
 				CT3000032F00000100CT0001 /* CyanBridgeKMPHostTests.xctest */,
 			);
@@ -275,10 +314,12 @@
 				AA1313542E2F903500B03938 /* Frameworks */,
 				AA1313552E2F903500B03938 /* Resources */,
 				02085E653BA95504E9633D0E /* Headers */,
+				LW1000072F00000100LW0001 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				LW1000052F00000100LW0001 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				760D699D2E9EECED00FFE27F /* scan */,
@@ -332,6 +373,26 @@
 			productReference = CT3000032F00000100CT0001 /* CyanBridgeKMPHostTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		LW1000102F00000100LW0001 /* LentesWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = LW1000112F00000100LW0001 /* Build configuration list for PBXNativeTarget "LentesWidget" */;
+			buildPhases = (
+				LW1000092F00000100LW0001 /* Sources */,
+				LW1000082F00000100LW0001 /* Frameworks */,
+				LW10000A2F00000100LW0001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				LW1000062F00000100LW0001 /* LentesWidget */,
+			);
+			name = LentesWidget;
+			productName = LentesWidget;
+			productReference = LW1000022F00000100LW0001 /* LentesWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -373,6 +434,7 @@
 			projectRoot = "";
 			targets = (
 				AA1313562E2F903500B03938 /* QCSDKDemo */,
+				LW1000102F00000100LW0001 /* LentesWidget */,
 				CB2000092F00000100CB0001 /* CyanBridgeKMPHost */,
 				CT3000092F00000100CT0001 /* CyanBridgeKMPHostTests */,
 			);
@@ -398,6 +460,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		CT3000072F00000100CT0001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		LW10000A2F00000100LW0001 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -505,6 +574,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		LW1000092F00000100LW0001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -512,6 +588,11 @@
 			isa = PBXTargetDependency;
 			target = CB2000092F00000100CB0001 /* CyanBridgeKMPHost */;
 			targetProxy = CT30000E2F00000100CT0001 /* PBXContainerItemProxy */;
+		};
+		LW1000052F00000100LW0001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = LW1000102F00000100LW0001 /* LentesWidget */;
+			targetProxy = LW1000042F00000100LW0001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -563,6 +644,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-weak_framework",
+					ActivityKit,
 					"-framework",
 					AVFoundation,
 					"-framework",
@@ -574,7 +657,8 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.fersaiyan.cyanbridge.qcsdkdemo;
+				LENTES_APP_ID = com.fersaiyan.cyanbridge.qcsdkdemo;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = iphoneos;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -620,6 +704,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-weak_framework",
+					ActivityKit,
 					"-framework",
 					AVFoundation,
 					"-framework",
@@ -631,7 +717,8 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.fersaiyan.cyanbridge.qcsdkdemo;
+				LENTES_APP_ID = com.fersaiyan.cyanbridge.qcsdkdemo;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = iphoneos;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -968,6 +1055,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-weak_framework",
+					ActivityKit,
 					"-framework",
 					AVFoundation,
 					"-framework",
@@ -979,7 +1068,8 @@
 					"-framework",
 					SystemConfiguration,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.murilosampaio.cyanbridge.free;
+				LENTES_APP_ID = com.murilosampaio.cyanbridge.free;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = iphoneos;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -1136,6 +1226,93 @@
 			};
 			name = "Debug-Free";
 		};
+		LW1000122F00000100LW0001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KLQJU6QJ96;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "LentesWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lentes IA";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LENTES_APP_ID = com.fersaiyan.cyanbridge.qcsdkdemo;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Debug";
+		};
+		LW1000132F00000100LW0001 /* Debug-Free */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KLQJU6QJ96;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "LentesWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lentes IA";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LENTES_APP_ID = com.murilosampaio.cyanbridge.free;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Debug-Free";
+		};
+		LW1000142F00000100LW0001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KLQJU6QJ96;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "LentesWidget-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Lentes IA";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LENTES_APP_ID = com.fersaiyan.cyanbridge.qcsdkdemo;
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(LENTES_APP_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Release";
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1175,6 +1352,16 @@
 				CT30000A2F00000100CT0001 /* Debug */,
 				FEDBC9E9BDA97E0327B244CF /* Debug-Free */,
 				CT30000B2F00000100CT0001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		LW1000112F00000100LW0001 /* Build configuration list for PBXNativeTarget "LentesWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				LW1000122F00000100LW0001 /* Debug */,
+				LW1000132F00000100LW0001 /* Debug-Free */,
+				LW1000142F00000100LW0001 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

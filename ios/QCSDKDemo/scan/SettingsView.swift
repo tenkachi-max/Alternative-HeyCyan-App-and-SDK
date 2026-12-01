@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var streaming = ClaudeBridge.streamingEnabled()
     @State private var beepCue = ClaudeBridge.beepCue()
     @State private var serverASR = ClaudeBridge.serverRecognition()
+    @State private var liveActivity = LiveActivityController.enabled
+    @State private var urgentReminders = ClaudeTools.urgentReminders
     @State private var wakeWord = false
     @State private var wakeWordKnown = false
     @State private var wakeWordBusy = false
@@ -89,6 +91,14 @@ struct SettingsView: View {
                     Toggle(isOn: $serverASR) { rowLabel("waveform", "Entender la voz en línea (más preciso)") }
                         .tint(Theme.accent)
                         .onChange(of: serverASR) { ClaudeBridge.setServerRecognition($0) }
+                    if LiveActivityController.supported {
+                        Toggle(isOn: $liveActivity) { rowLabel("lock.iphone", "Estado en la pantalla bloqueada") }
+                            .tint(Theme.accent)
+                            .onChange(of: liveActivity) { LiveActivityController.enabled = $0 }
+                    }
+                    Toggle(isOn: $urgentReminders) { rowLabel("bell.badge.fill", "Recordatorios urgentes (traspasan No molestar)") }
+                        .tint(Theme.accent)
+                        .onChange(of: urgentReminders) { ClaudeTools.urgentReminders = $0 }
                     NavigationLink(destination: MemoryView()) {
                         row("brain.head.profile", "Memoria", detail: "\(ClaudeMemory.shared().items.count)")
                     }

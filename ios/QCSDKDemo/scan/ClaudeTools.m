@@ -42,6 +42,15 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
     return self;
 }
 
+static NSString * const kUrgentRemindersKey = @"LentesRecordatoriosUrgentes";
+
++ (BOOL)urgentReminders {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kUrgentRemindersKey];
+    return v ? [v boolValue] : YES;
+}
+
++ (void)setUrgentReminders:(BOOL)on { [[NSUserDefaults standardUserDefaults] setBool:on forKey:kUrgentRemindersKey]; }
+
 - (void)setUp {
     [UNUserNotificationCenter currentNotificationCenter].delegate = self;
     dispatch_async(dispatch_get_main_queue(), ^{ [self processPending]; });
@@ -349,11 +358,13 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
         BOOL hasTime = NO;
         NSDate *date = [self parseDate:when hasTime:&hasTime];
+        // Urgente: la alarma la da la app (traspasa No molestar) en vez de Recordatorios.
+        BOOL urgent = date && hasTime && ClaudeTools.urgentReminders && [date timeIntervalSinceNow] > 0;
         if (date) {
             NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
             if (hasTime) units |= NSCalendarUnitHour | NSCalendarUnitMinute;
             reminder.dueDateComponents = [[NSCalendar currentCalendar] components:units fromDate:date];
-            if (hasTime) [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
+            if (hasTime && !urgent) [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
         }
 
         NSError *error = nil;
@@ -368,7 +379,42 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         NSString *result = date
             ? [NSString stringWithFormat:@"Recordatorio creado: \"%@\" para el %@.", title, [self spokenDate:date withTime:hasTime]]
             : [NSString stringWithFormat:@"Recordatorio creado: \"%@\" (sin fecha).", title];
+        if (urgent) [self scheduleUrgentAlert:title notes:notes date:date reminder:reminder];
         done(result, NO);
+    }];
+}
+
+/// Aviso "urgente" de la app a la hora del recordatorio. Si no hay permiso de notificaciones, se
+/// le pone la alarma normal al recordatorio (como antes) para que igual avise.
+- (void)scheduleUrgentAlert:(NSString *)title notes:(NSString *)notes date:(NSDate *)date reminder:(EKReminder *)reminder {
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    void (^fallback)(NSString *) = ^(NSString *why) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
+            [self.store saveReminder:reminder commit:YES error:nil];
+            [self log:[NSString stringWithFormat:@"aviso urgente no disponible (%@): se usa la alarma de Recordatorios", why]];
+        });
+    };
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+                          completionHandler:^(BOOL granted, NSError *error) {
+        if (!granted) { fallback(@"notificaciones desactivadas"); return; }
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.title = title;
+        content.body = notes.length ? notes : @"Recordatorio de Lentes IA";
+        content.sound = [UNNotificationSound defaultSound];
+        content.interruptionLevel = UNNotificationInterruptionLevelTimeSensitive;
+        content.userInfo = @{ @"abrir_url": @"x-apple-reminderkit://" };
+        NSDateComponents *when = [[NSCalendar currentCalendar] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
+                                  NSCalendarUnitHour | NSCalendarUnitMinute fromDate:date];
+        UNCalendarNotificationTrigger *trigger = [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:when repeats:NO];
+        NSString *identifier = [@"recordatorio-" stringByAppendingString:reminder.calendarItemIdentifier ?: [NSUUID UUID].UUIDString];
+        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:trigger];
+        [center addNotificationRequest:request withCompletionHandler:^(NSError *addError) {
+            if (addError) { fallback(addError.localizedDescription); return; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self log:[NSString stringWithFormat:@"aviso urgente programado: \"%@\" para %@", title, [self spokenDate:date withTime:YES]]];
+            });
+        }];
     }];
 }
 

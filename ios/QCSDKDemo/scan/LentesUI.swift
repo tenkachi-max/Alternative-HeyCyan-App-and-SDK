@@ -9,6 +9,7 @@ import UIKit
 /// Lo llama SceneDelegate (Objective-C) para crear la pantalla principal.
 @objc final class LentesUI: NSObject {
     @objc static func makeRootViewController() -> UIViewController {
+        LiveActivityController.shared.setUp()
         let host = UIHostingController(rootView: RootView())
         host.view.backgroundColor = .black
         host.overrideUserInterfaceStyle = .dark

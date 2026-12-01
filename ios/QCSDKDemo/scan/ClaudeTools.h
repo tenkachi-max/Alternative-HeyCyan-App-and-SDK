@@ -14,6 +14,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (instancetype)shared;
 
+/// Recordatorios con hora avisados por la app como "urgentes" (traspasan No molestar y los modos
+/// de concentración). Solo funciona en la versión de TestFlight (cuenta pagada); con la gratuita
+/// el aviso llega igual, pero como uno normal. Por defecto sí.
+@property (class, nonatomic) BOOL urgentReminders;
+
 /// Llamar al abrir la app: toma las notificaciones y guarda lo que quedó pendiente.
 - (void)setUp;
 
