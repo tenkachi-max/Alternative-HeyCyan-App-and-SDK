@@ -9,6 +9,7 @@ import AVFoundation
 struct RecordingsView: View {
     @ObservedObject var store = RecordingStore.shared
     @Environment(\.presentationMode) private var presentationMode
+    @State private var autoImport = AutoRecordingImporter.enabled
 
     private func dateText(_ d: Date) -> String {
         let f = DateFormatter()
@@ -20,6 +21,11 @@ struct RecordingsView: View {
     var body: some View {
         NavigationView {
             List {
+                Section(footer: Text("Cuando terminas de grabar, la app baja la grabación sola por el Wi-Fi de los lentes (unos segundos sin internet por Wi-Fi; los datos móviles siguen funcionando). Si la app está cerrada, la baja al abrirla. No interrumpe al asistente.")) {
+                    Toggle("Bajar las grabaciones solas", isOn: $autoImport)
+                        .tint(Theme.accent)
+                        .onChange(of: autoImport) { AutoRecordingImporter.enabled = $0 }
+                }
                 Section(footer: Text("Mantén presionado el botón superior de los lentes para grabar solo audio. Después ve a Galería → Importar desde los lentes: la grabación se baja, se transcribe en el iPhone y la IA hace un resumen. También puedes preguntarle, por ejemplo: \"¿qué se acordó en la reunión de hoy?\".")) {
                     if store.items.isEmpty {
                         Text("Todavía no hay grabaciones.").foregroundColor(Theme.textSecondary)

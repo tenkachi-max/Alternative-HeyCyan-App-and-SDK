@@ -23,6 +23,7 @@ static uint16_t GlassesCRC16(const uint8_t *bytes, NSUInteger length) {
 }
 
 NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotification";
+NSString * const GlassesHubNewRecordingNotification = @"GlassesHubNewRecordingNotification";
 
 @interface GlassesHub () <QCCentralManagerDelegate, QCSDKManagerDelegate>
 @property (nonatomic, assign, readwrite) QCState state;
@@ -306,6 +307,24 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         self.lastVoiceTrigger = [NSDate date];
         dispatch_async(dispatch_get_main_queue(), ^{ [[ClaudeBridge shared] askWithoutImage]; });
         return @"BOTÓN DE VOZ";
+    }
+    if (type == 5) {
+        // Batería: llega sola cada cierto rato. Antes solo se leía al conectar (y si esa lectura
+        // fallaba, la app no mostraba la batería).
+        id value = report[@"value"];
+        id charging = report[@"charging"];
+        if ([value respondsToSelector:@selector(integerValue)]) {
+            NSInteger level = [value integerValue];
+            BOOL isCharging = [charging respondsToSelector:@selector(boolValue)] && [charging boolValue];
+            if (level >= 0 && level <= 100) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self.battery = level;
+                    self.charging = isCharging;
+                    [self notify];
+                });
+            }
+        }
+        return @"";
     }
     if (type == 2) {
         NSInteger count = [report[@"count"] respondsToSelector:@selector(integerValue)] ? [report[@"count"] integerValue] : -1;
@@ -805,11 +824,17 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 #pragma mark - QCSDKManagerDelegate
 
 - (void)didUpdateMediaWithPhotoCount:(NSInteger)photo videoCount:(NSInteger)video audioCount:(NSInteger)audio type:(NSInteger)type {
+    BOOL newRecording = audio > self.audioCount && audio > 0;
     self.photoCount = photo;
     self.videoCount = video;
     self.audioCount = audio;
     [self notify];
     [self addLog:[NSString stringWithFormat:@"Media: tipo %ld (fotos %ld, videos %ld, audios %ld)", (long)type, (long)photo, (long)video, (long)audio]];
+    if (newRecording) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:GlassesHubNewRecordingNotification object:self];
+        });
+    }
 }
 
 - (void)didUpdateBatteryLevel:(NSInteger)battery charging:(BOOL)charging {

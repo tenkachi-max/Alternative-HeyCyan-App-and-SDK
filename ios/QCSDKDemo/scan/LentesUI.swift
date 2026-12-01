@@ -12,6 +12,7 @@ import UIKit
         LiveActivityController.shared.setUp()
         ClaudeTools.shared().recordingSearch = { query in RecordingStore.shared.searchForAssistant(query) }
         _ = RecordingStore.shared   // procesa grabaciones pendientes
+        AutoRecordingImporter.shared.setUp()
         let host = UIHostingController(rootView: RootView())
         host.view.backgroundColor = .black
         host.overrideUserInterfaceStyle = .dark

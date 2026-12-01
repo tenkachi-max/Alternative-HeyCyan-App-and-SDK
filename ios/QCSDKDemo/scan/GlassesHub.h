@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Se publica cada vez que cambia el estado, la batería o llega una foto.
 extern NSString * const GlassesHubDidChangeNotification;
+/// Los lentes avisan que hay una grabación de audio nueva (subió el contador de audios).
+extern NSString * const GlassesHubNewRecordingNotification;
 
 @interface GlassesHub : NSObject
 

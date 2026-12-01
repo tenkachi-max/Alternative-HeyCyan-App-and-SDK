@@ -182,7 +182,7 @@ final class RecordingStore: ObservableObject {
                 request.shouldReportPartialResults = false
                 request.contextualStrings = VoiceCorrections.shared().preferredWords()
                 var done = false
-                _ = recognizer.recognitionTask(with: request) { result, error in
+                let task = recognizer.recognitionTask(with: request) { result, error in
                     DispatchQueue.main.async {
                         guard !done else { return }
                         if let result = result, result.isFinal {
@@ -203,6 +203,15 @@ final class RecordingStore: ObservableObject {
                             }
                         }
                     }
+                }
+                // Seguro: si el reconocimiento nunca contesta (sin internet, servicio ocupado), no
+                // dejar la grabación "procesando" para siempre ni trabar la cola.
+                DispatchQueue.main.asyncAfter(deadline: .now() + max(90, seconds * 1.5 + 60)) {
+                    guard !done else { return }
+                    done = true
+                    task.cancel()
+                    self.log("\(id): la transcripción no terminó a tiempo")
+                    self.finish(id, failed: "La transcripción tardó demasiado. Toca \"Volver a procesar\".")
                 }
             }
         }
