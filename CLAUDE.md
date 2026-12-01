@@ -258,6 +258,12 @@ están en Objective-C.
   y fallas de red.
 - El system prompt es fijo y va con `cache_control`. La fecha y hora van al inicio de cada
   mensaje del usuario para no romper la caché.
+- Reconocimiento de voz: el usuario reportó que confundía muchas palabras (era solo en el iPhone,
+  `requiresOnDeviceRecognition`, y con la voz comprimida de los lentes). Ahora `newRecognitionRequest`
+  usa el servidor de Apple (ajuste "Entender la voz en línea", por defecto sí; si falla, el del
+  iPhone por 5 min), `addsPunctuation` (iOS 16) y `contextualStrings` (palabras comunes y nombres
+  propios de la memoria). Hasta 2 lecturas alternativas (`transcriptions`) se agregan al mensaje
+  para que Claude adivine la intención. El registro anota "Escuché: «…»" y "Otras lecturas".
 - Aviso para hablar: un bip de dos tonos (`promptThenListen`, ajuste "Bip para hablar") en vez de
   decir "Te escucho" (más rápido).
 - Las respuestas se leen en voz alta: texto plano, sin markdown ni URLs (`cleanForSpeech`).

@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var followUp = ClaudeBridge.continueListening()
     @State private var streaming = ClaudeBridge.streamingEnabled()
     @State private var beepCue = ClaudeBridge.beepCue()
+    @State private var serverASR = ClaudeBridge.serverRecognition()
     @State private var wakeWord = false
     @State private var wakeWordKnown = false
     @State private var wakeWordBusy = false
@@ -85,6 +86,9 @@ struct SettingsView: View {
                     Toggle(isOn: $beepCue) { rowLabel("bell.fill", "Bip para hablar (en vez de \"Te escucho\")") }
                         .tint(Theme.accent)
                         .onChange(of: beepCue) { ClaudeBridge.setBeepCue($0) }
+                    Toggle(isOn: $serverASR) { rowLabel("waveform", "Entender la voz en línea (más preciso)") }
+                        .tint(Theme.accent)
+                        .onChange(of: serverASR) { ClaudeBridge.setServerRecognition($0) }
                     NavigationLink(destination: MemoryView()) {
                         row("brain.head.profile", "Memoria", detail: "\(ClaudeMemory.shared().items.count)")
                     }

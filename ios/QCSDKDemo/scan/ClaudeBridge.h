@@ -87,6 +87,10 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 + (void)setBeepCue:(BOOL)on;
 /// Empezar a hablar apenas Claude escribe la primera frase (streaming). Por defecto sí.
 /// Si el streaming falla, la app vuelve sola al modo normal hasta que se reinicie.
+/// Reconocimiento de voz en línea (servidor de Apple): entiende mejor que el del iPhone. Por
+/// defecto sí; si falla, usa el del iPhone por 5 minutos.
++ (BOOL)serverRecognition;
++ (void)setServerRecognition:(BOOL)on;
 + (BOOL)streamingEnabled;
 + (void)setStreamingEnabled:(BOOL)on;
 /// Escuchar con el micrófono del iPhone: el audio de los lentes queda siempre en alta calidad

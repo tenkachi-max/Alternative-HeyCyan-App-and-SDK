@@ -26,6 +26,7 @@ static NSString * const kPhoneMicKey       = @"ClaudeBridgeUsePhoneMic";
 static NSString * const kStreamingKey      = @"ClaudeBridgeStreaming";
 static NSString * const kMicSourceKey      = @"ClaudeBridgeMicSource";
 static NSString * const kBeepCueKey        = @"ClaudeBridgeBeepCue";
+static NSString * const kServerASRKey      = @"ClaudeBridgeServerRecognition";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
@@ -114,6 +115,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) BOOL legacyWebSearch;      // la API no aceptó web_search_20260209
 @property (nonatomic, strong) NSDate *lastApiCallAt;     // para saber si conviene precalentar
 @property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
+// Reconocimiento de voz: último resultado (con sus lecturas alternativas) y fallas del modo en línea.
+@property (nonatomic, strong) SFSpeechRecognitionResult *lastRecognition;
+@property (nonatomic, assign) BOOL recognitionOnServer;        // la escucha en curso usa el servidor de Apple
+@property (nonatomic, strong) NSDate *serverRecognitionFailedAt;
+@property (nonatomic, copy) NSString *pendingAlternatives;   // otras lecturas, para la próxima pregunta
 @end
 
 @implementation ClaudeBridge
@@ -211,6 +217,16 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 + (void)setBeepCue:(BOOL)on { [[NSUserDefaults standardUserDefaults] setBool:on forKey:kBeepCueKey]; }
+
++ (BOOL)serverRecognition {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kServerASRKey];
+    return v ? [v boolValue] : YES;
+}
+
++ (void)setServerRecognition:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:kServerASRKey];
+    if (on) [ClaudeBridge shared].serverRecognitionFailedAt = nil;
+}
 
 + (BOOL)streamingEnabled {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:kStreamingKey];
@@ -457,6 +473,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
     self.pendingImage = nil;
     self.queuedImage = nil;
+    self.pendingAlternatives = nil;
     self.listenAfterSpeech = NO;
     self.followUpAfterSpeech = NO;
     self.waitingForImage = NO;
@@ -953,9 +970,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
     self.isFollowUp = followUp;
     self.transcript = @"";
-    SFSpeechAudioBufferRecognitionRequest *req = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    req.shouldReportPartialResults = YES;
-    if (self.recognizer.supportsOnDeviceRecognition) req.requiresOnDeviceRecognition = YES;
+    SFSpeechAudioBufferRecognitionRequest *req = [self newRecognitionRequest];
     self.request = req;
 
     // Motor nuevo en cada pregunta: evita formatos de audio viejos si cambió la ruta Bluetooth.
@@ -1009,9 +1024,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)startListeningByDataFollowUp:(BOOL)followUp {
     self.isFollowUp = followUp;
     self.transcript = @"";
-    SFSpeechAudioBufferRecognitionRequest *req = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
-    req.shouldReportPartialResults = YES;
-    if (self.recognizer.supportsOnDeviceRecognition) req.requiresOnDeviceRecognition = YES;
+    SFSpeechAudioBufferRecognitionRequest *req = [self newRecognitionRequest];
     self.request = req;
     self.listeningByData = YES;
     // Primero la escucha y después la voz de los lentes: si la voz falla de inmediato (lentes
@@ -1035,6 +1048,42 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }];
 }
 
+/// Pedido de reconocimiento. El reconocimiento en línea de Apple entiende bastante mejor que el
+/// del iPhone, sobre todo con la voz comprimida de los lentes; si falla, se usa el del iPhone 5 min.
+- (SFSpeechAudioBufferRecognitionRequest *)newRecognitionRequest {
+    SFSpeechAudioBufferRecognitionRequest *req = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    req.shouldReportPartialResults = YES;
+    BOOL serverDown = self.serverRecognitionFailedAt && [[NSDate date] timeIntervalSinceDate:self.serverRecognitionFailedAt] < 300;
+    BOOL server = [ClaudeBridge serverRecognition] && !serverDown;
+    if (!server && self.recognizer.supportsOnDeviceRecognition) req.requiresOnDeviceRecognition = YES;
+    self.recognitionOnServer = server || !self.recognizer.supportsOnDeviceRecognition;
+    if (@available(iOS 16.0, *)) req.addsPunctuation = YES;
+    req.contextualStrings = [self contextualWords];
+    self.lastRecognition = nil;
+    return req;
+}
+
+/// Palabras que el reconocimiento debería preferir: las de uso común con el asistente y los
+/// nombres propios guardados en la memoria (calles, personas, lugares).
+- (NSArray<NSString *> *)contextualWords {
+    NSMutableOrderedSet<NSString *> *words = [NSMutableOrderedSet orderedSetWithArray:@[
+        @"recuérdame", @"recordatorio", @"anota", @"apunta", @"agéndame", @"calendario", @"recuerda que",
+        @"estacioné", @"estacionamiento", @"dónde dejé", @"mis lentes", @"farmacia", @"supermercado",
+        @"cajero", @"BancoEstado", @"Metro", @"micro", @"Uber", @"Chilexpress", @"Santiago", @"Providencia",
+        @"Las Condes", @"Ñuñoa", @"Maipú", @"Puente Alto", @"La Florida", @"Hey Cyan", @"Claude",
+        @"tradúceme", @"tradúcelo", @"qué es esto", @"qué dice", @"cuánto cuesta", @"cómo se llama"]];
+    NSCharacterSet *split = [[NSCharacterSet letterCharacterSet] invertedSet];
+    for (NSDictionary *item in [[ClaudeMemory shared].items subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)40, [ClaudeMemory shared].items.count))]) {
+        NSArray *parts = [item[@"texto"] componentsSeparatedByCharactersInSet:split];
+        for (NSUInteger i = 1; i < parts.count; i++) {  // la primera palabra siempre va con mayúscula
+            NSString *w = parts[i];
+            if (w.length >= 3 && [[NSCharacterSet uppercaseLetterCharacterSet] characterIsMember:[w characterAtIndex:0]]) [words addObject:w];
+            if (words.count >= 100) break;
+        }
+    }
+    return words.array;
+}
+
 /// Reconocimiento de voz y temporizadores, igual para el micrófono y para la voz por datos.
 - (void)runRecognition:(SFSpeechAudioBufferRecognitionRequest *)req followUp:(BOOL)followUp {
     self.listening = YES;
@@ -1049,12 +1098,21 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             if (!self || !self.listening || self.request != req) return;  // de una escucha anterior
             if (result) {
                 self.transcript = result.bestTranscription.formattedString ?: @"";
+                self.lastRecognition = result;
                 // Con una frase ya larga, una pausa más corta basta para dar por terminada la pregunta.
                 self.lastSilence = result.bestTranscription.segments.count >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
                 [self restartSilenceTimer:self.lastSilence];
                 if (result.isFinal) { [self finishListening]; return; }
             }
-            if (err) [self finishListening];
+            if (err) {
+                if (self.recognitionOnServer && self.transcript.length == 0 && err.code != 1110 /* no hubo voz */) {
+                    // El servicio en línea falló (sin internet, límite de Apple): usar el del iPhone un rato.
+                    self.serverRecognitionFailedAt = [NSDate date];
+                    [self log:[NSString stringWithFormat:@"Reconocimiento en línea falló (%@ %ld): se usa el del iPhone por 5 min",
+                               err.domain, (long)err.code]];
+                }
+                [self finishListening];
+            }
         });
     }];
 
@@ -1089,6 +1147,23 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     self.request = nil;
 }
 
+/// Hasta 2 lecturas distintas de la misma frase que dio el reconocimiento (para que Claude
+/// adivine mejor la intención cuando confunde palabras parecidas).
+- (NSString *)alternativesFor:(NSString *)question {
+    NSMutableArray<NSString *> *alts = [NSMutableArray array];
+    for (SFTranscription *t in self.lastRecognition.transcriptions) {
+        NSString *text = [t.formattedString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (text.length == 0 || [text caseInsensitiveCompare:question] == NSOrderedSame || [alts containsObject:text]) continue;
+        [alts addObject:text];
+        if (alts.count >= 2) break;
+    }
+    self.lastRecognition = nil;
+    if (alts.count == 0) return nil;
+    [self log:[NSString stringWithFormat:@"Otras lecturas: «%@»", [alts componentsJoinedByString:@"» · «"]]];
+    return [NSString stringWithFormat:@"[El reconocimiento de voz también entendió: «%@». Si la frase principal no tiene sentido, usa la lectura más probable.]",
+            [alts componentsJoinedByString:@"» o «"]];
+}
+
 - (void)finishListening {
     if (!self.listening) return;
     self.listenDuration = self.listenStartedAt ? [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] : 0;
@@ -1111,6 +1186,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self speak:@"No te escuché." thenListen:NO followUp:NO];
             return;
         }
+    }
+    if (self.transcript.length) {
+        [self log:[NSString stringWithFormat:@"Escuché%@: «%@»", self.recognitionOnServer ? @"" : @" (reconocimiento del iPhone)", question]];
+        self.pendingAlternatives = [self alternativesFor:question];
     }
     if (!image && self.expectingImage) {
         // La foto sigue transfiriéndose: esperarla un momento antes de enviar.
@@ -1237,6 +1316,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     // Si no va foto, decirlo explícitamente para que el modelo no describa fotos anteriores.
     NSString *sentQuestion = image ? question
         : [question stringByAppendingString:@"\n\n[Este mensaje no trae foto: no describas lo que tengo enfrente; si hace falta verlo, pídeme que haga el gesto de foto.]"];
+    if (self.pendingAlternatives.length) {
+        sentQuestion = [NSString stringWithFormat:@"%@\n%@", sentQuestion, self.pendingAlternatives];
+        self.pendingAlternatives = nil;
+    }
     [self setStatus:@"Pensando…"];
     [self.actionsThisTurn removeAllObjects];
 
