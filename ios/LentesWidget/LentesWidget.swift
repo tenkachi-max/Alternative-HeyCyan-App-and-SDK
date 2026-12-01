@@ -28,7 +28,7 @@ private func symbol(for phase: String) -> String {
     }
 }
 
-private func tint(for phase: String) -> Color {
+private func phaseColor(for phase: String) -> Color {
     switch phase {
     case "listening": return .red
     case "thinking": return Color(red: 0.62, green: 0.35, blue: 0.98)
