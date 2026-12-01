@@ -364,6 +364,20 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self beginQuestionWithImage:nil];
             return;
         }
+        if (self.listening && self.listeningByData && self.transcript.length == 0) {
+            // La voz por datos corta la transferencia de la foto: dejar de escuchar, esperar la foto
+            // y volver a escuchar apenas llegue (todavía no habías dicho nada).
+            [self log:@"Foto en camino mientras escuchaba por datos: se pausa la escucha"];
+            [self cancelListening];
+            [self waitForPhotoThenListen];
+            return;
+        }
+        if (self.waitingPhotoToListen) {
+            // Llegó otro aviso de foto (por ejemplo, el respaldo que la pide de nuevo): esperar
+            // desde ahora, para no ponerse a escuchar justo cuando empieza a llegar (la cortaría).
+            [self waitForPhotoThenListen];
+            return;
+        }
         if (self.listening || self.listenAfterSpeech || self.waitingForImage) return; // la foto se sumará sola
         if (self.talking) {
             // Estaba respondiendo: cortar y escuchar la pregunta sobre la nueva foto.

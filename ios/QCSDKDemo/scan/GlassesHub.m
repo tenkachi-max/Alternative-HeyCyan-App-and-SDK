@@ -40,6 +40,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastChunkAt;
 @property (nonatomic, assign) BOOL slowPhotoLogged;
 @property (nonatomic, strong) NSDate *aiPhotoRequestedAt;
+@property (nonatomic, strong) NSDate *lastPhotoFailedAt;
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -253,6 +254,19 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         return @"BOTÓN DE VOZ";
     }
     if (type == 2) {
+        NSInteger count = [report[@"count"] respondsToSelector:@selector(integerValue)] ? [report[@"count"] integerValue] : -1;
+        NSInteger reportIndex = [report[@"index"] respondsToSelector:@selector(integerValue)] ? [report[@"index"] integerValue] : 0;
+        if (count == 0 || reportIndex == 511) {
+            // Los lentes no pudieron sacar la foto (pasa con calidades sobre 5): llega varias veces
+            // "foto lista" con índice 511 y 0 bytes. No es una foto: no esperar ni pedir miniatura.
+            // Si la pidió la app, el respaldo de takeAIPhoto la vuelve a pedir como antes.
+            BOOL repeated = self.lastPhotoFailedAt && [[NSDate date] timeIntervalSinceDate:self.lastPhotoFailedAt] < 3;
+            self.lastPhotoFailedAt = [NSDate date];
+            if (repeated) return @"foto fallida (repetido)";
+            [self addLog:@"Los lentes no pudieron sacar la foto (0 bytes)"];
+            return @"FOTO FALLIDA";
+        }
+        if (self.lastPhotoReady && [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady] < 1.0) return @"foto lista (repetido)";
         self.lastPhotoReady = [NSDate date];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.photoChunks = 0;
@@ -262,7 +276,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         // Empieza a escucharte de inmediato mientras la foto se transfiere.
         [[ClaudeBridge shared] photoIncoming];
 
-        NSInteger index = [report[@"index"] respondsToSelector:@selector(integerValue)] ? [report[@"index"] integerValue] : 0;
+        NSInteger index = reportIndex;
         if (index != 1) {
             // Foto del gesto de los lentes: el SDK la transfiere solo (unos 30 trozos en 5-6 s).
             // Pedirla además con getThumbnail mientras llega abre una segunda transferencia y la

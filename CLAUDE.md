@@ -158,12 +158,17 @@ están en Objective-C.
   "Detallada" el gesto llegó en 384×288, otra vez en 576×432 (justo después de fotos de la app en
   calidad 5) y antes en 512×384. Sospecha: los lentes recuerdan la última calidad recibida y la
   pierden al reconectarse. Pruebas en Ajustes → Lentes → Foto de IA → "Pruebas":
-  `sendAIPhotoQualityOnly:` (solo `02 01 06 q q`, sin disparo) y `takeAIPhotoWithQuality:` con
-  niveles 6–10. Si la primera funciona, mandarla sola al conectar. Por Bluetooth la foto llega a
+  `sendAIPhotoQualityOnly:` (solo `02 01 06 q q`, sin disparo). Si funciona, mandarla sola al
+  conectar. **Probado:** calidades 6, 8 y 10 se aceptan (`02 01 06 ff ff`) pero los lentes no
+  sacan la foto: llegan varios "foto lista" con `index=511, count=0` y `bc fd 05 00 … 01 00 00 00 00`.
+  `GlassesHub` trata `count == 0`/`index == 511` como foto fallida (no avisa a ClaudeBridge) y el
+  respaldo de 4 s de `takeAIPhoto` la pide de nuevo con el SDK. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 12 s,
   `waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
+  Si llega otro aviso de foto durante la espera, el plazo de 12 s parte de nuevo; si llega
+  mientras escucha por datos y todavía no hablaste, se pausa la escucha y se espera la foto.
 
 ### Audio (importante)
 

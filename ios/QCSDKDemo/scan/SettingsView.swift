@@ -453,18 +453,12 @@ struct PhotoQualityView: View {
                 }
             }
             Section(header: Text("Pruebas"),
-                    footer: Text("1) Manda a los lentes solo la calidad elegida (o \"Detallada\" si está en \"Como antes\"). Después haz la doble pulsación y mira en Eventos de los lentes si la foto llega más grande (576×432 en vez de 384×288 o 512×384).\n2) Toma una foto con un nivel que la app oficial no usa: el asistente te escuchará como siempre. Mira la resolución en Eventos. Lo más probable es que los lentes lo ignoren.")) {
+                    footer: Text("Manda a los lentes solo la calidad elegida (o \"Detallada\" si está en \"Como antes\"), sin sacar foto. Después haz la doble pulsación y mira en Eventos de los lentes si la foto llega más grande (576×432 en vez de 384×288 o 512×384). Los niveles sobre \"Detallada\" ya se probaron: los lentes no logran sacar la foto.")) {
                 Button("Aplicar calidad a la foto del gesto") {
                     let level = quality >= 0 ? quality : 5
                     let sent = GlassesHub.shared().sendAIPhotoQualityOnly(level)
                     testResult = sent ? "Enviado (\(Self.name(level))). Ahora haz la doble pulsación en los lentes."
                                       : "No se pudo enviar: revisa que los lentes estén conectados."
-                }
-                ForEach([6, 7, 8, 10], id: \.self) { level in
-                    Button("Tomar foto con calidad \(level) (prueba)") {
-                        GlassesHub.shared().takeAIPhoto(quality: level)
-                        testResult = "Foto con calidad \(level) pedida. Mira la resolución en Eventos de los lentes."
-                    }
                 }
                 if !testResult.isEmpty {
                     Text(testResult).font(.system(size: 14)).foregroundColor(Theme.textSecondary)
