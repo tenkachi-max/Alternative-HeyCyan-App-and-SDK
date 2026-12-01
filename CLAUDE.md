@@ -227,7 +227,10 @@ están en Objective-C.
   volvió a ser buena). En el video del usuario, la app oficial tarda ~25 s en mostrar su propia foto:
   nuestra app ya es más rápida. Se quitó el botón de calibración de Ajustes (las combinaciones raras
   como 4,0 parecen dejar mala la compresión); `runPhotoCalibration:` sigue en el código. Para
-  restablecer: una foto de IA desde HeyCyan. Por Bluetooth la foto llega a
+  restablecer: una foto de IA desde HeyCyan. **Configuración final elegida por el usuario
+  (2026-12-01, probada):** después del restablecimiento con HeyCyan, calidad 3 "Fina" +
+  "Restablecer fotos rápidas" → foto del gesto **512×384, 24–29 KB, ~4,5 s**; total de foto a
+  primera palabra de Claude ≈ 10 s. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto
