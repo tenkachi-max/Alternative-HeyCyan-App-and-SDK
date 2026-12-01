@@ -52,13 +52,20 @@ jobs:
         if: steps.check.outputs.ok == 'true'
         uses: actions/checkout@v4
 
-      - name: Elegir Xcode 16.4 (o el 16 más nuevo que haya)
+      - name: Elegir el Xcode más nuevo (Apple exige Xcode 26 o más para subir)
         if: steps.check.outputs.ok == 'true'
         run: |
-          if [ -d /Applications/Xcode_16.4.app ]; then x=/Applications/Xcode_16.4.app
-          else x=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1); fi
+          echo "Xcode instalados:"; ls -d /Applications/Xcode*.app
+          # El más nuevo que no sea beta (las betas no se aceptan para subir a App Store Connect).
+          x=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
           echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"
           echo "Usando $x"
+          DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version
+          major=$(DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version | head -1 | sed 's/[^0-9]*\([0-9]*\).*/\1/')
+          if [ "$major" -lt 26 ]; then
+            echo "::error::Este Mac de GitHub no tiene Xcode 26 o más nuevo (tiene $major). Apple no acepta la subida."
+            exit 1
+          fi
 
       - name: Recuperar llama.xcframework del caché
         if: steps.check.outputs.ok == 'true'
