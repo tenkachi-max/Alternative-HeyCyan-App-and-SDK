@@ -142,6 +142,13 @@ están en Objective-C.
   → Opus → `SFSpeechAudioBufferRecognitionRequest`; la sesión de audio queda en A2DP), lentes
   en modo llamada (HFP) y micrófono del iPhone. Si la voz por datos falla, vuelve al micrófono
   (`dataMicFailed`) y lo anota en el registro.
+- **Grabaciones de audio de los lentes** (el usuario: manteniendo presionado el botón superior,
+  los lentes graban solo audio; `audioCount` en el reporte tipo 1). Según la documentación del
+  proyecto original son `.opus`. Etapa 1 (`RecordingStore.swift`): la importación por Wi-Fi también
+  baja los audios a `Documents/Grabaciones` y anota en el registro "Archivos en los lentes: …" y,
+  por grabación, tamaño, primeros 48 bytes y si `AVAudioFile` la abre. Falta: con ese formato,
+  decodificar, transcribir (SFSpeech) y resumir con Claude; buscar en grabaciones; bajarlas solas
+  por Wi-Fi con Hotspot (TestFlight).
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.

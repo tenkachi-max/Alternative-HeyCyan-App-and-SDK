@@ -107,7 +107,7 @@ struct GalleryView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Importar desde los lentes").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
-                    Text(glasses.connected ? "\(glasses.photoCount) fotos · \(glasses.videoCount) videos en los lentes" : "Conecta los lentes para importar")
+                    Text(glasses.connected ? "\(glasses.photoCount) fotos · \(glasses.videoCount) videos · \(glasses.audioCount) audios en los lentes" : "Conecta los lentes para importar")
                         .font(.system(size: 13)).foregroundColor(Theme.textSecondary)
                 }
                 Spacer()

@@ -69,6 +69,7 @@ final class GlassesModel: ObservableObject {
     @Published var name = "Lentes"
     @Published var photoCount = 0
     @Published var videoCount = 0
+    @Published var audioCount = 0
     @Published var recordingVideo = false
     @Published var eventLog: [String] = []
 
@@ -104,6 +105,7 @@ final class GlassesModel: ObservableObject {
         if let n = hub.deviceName, !n.isEmpty { name = n }
         photoCount = hub.photoCount
         videoCount = hub.videoCount
+        audioCount = hub.audioCount
         recordingVideo = hub.recordingVideo
         eventLog = hub.eventLog
     }

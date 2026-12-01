@@ -168,11 +168,16 @@ final class WiFiImporter: ObservableObject {
 
     private func handleManifest(_ data: Data) {
         let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
-        let names = text.components(separatedBy: .newlines)
+        let all = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
             .map { ($0 as NSString).lastPathComponent }
-            .filter { GalleryStore.kind(for: $0) != nil }
+        // Para el registro: qué tipos de archivo tienen los lentes (así se ven las grabaciones de audio).
+        var counts: [String: Int] = [:]
+        for n in all { counts[(n as NSString).pathExtension.lowercased(), default: 0] += 1 }
+        hub.logEvent("Archivos en los lentes: " + counts.sorted { $0.key < $1.key }.map { "\($0.value) .\($0.key)" }.joined(separator: ", "))
+        let names = all.filter { GalleryStore.kind(for: $0) != nil }
+        let recordings = onlyLatestPhoto ? [] : all.filter { RecordingStore.isAudio($0) && !RecordingStore.shared.contains($0) }
 
         var toDownload: [String]
         if onlyLatestPhoto {
@@ -181,7 +186,7 @@ final class WiFiImporter: ObservableObject {
             let latest = photos.max { a, b in a.compare(b, options: .numeric) == .orderedAscending } ?? photos.last
             toDownload = latest.map { [$0] } ?? []
         } else {
-            toDownload = names.filter { !GalleryStore.shared.contains($0) }
+            toDownload = names.filter { !GalleryStore.shared.contains($0) } + recordings
         }
 
         if toDownload.isEmpty {
@@ -213,7 +218,11 @@ final class WiFiImporter: ObservableObject {
             var data: Data?
             if let temp = temp, (response as? HTTPURLResponse)?.statusCode == 200 {
                 if self.onlyLatestPhoto { data = try? Data(contentsOf: temp) }
-                item = GalleryStore.shared.add(downloadedFile: temp, named: name)
+                if RecordingStore.isAudio(name) {
+                    RecordingStore.shared.add(downloadedFile: temp, named: name)
+                } else {
+                    item = GalleryStore.shared.add(downloadedFile: temp, named: name)
+                }
             }
             DispatchQueue.main.async {
                 if let item = item { self.lastImported.append(item) }
