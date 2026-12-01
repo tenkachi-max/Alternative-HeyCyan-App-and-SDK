@@ -102,6 +102,7 @@ están en Objective-C.
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
 | `VoiceCorrections.h/.m` | Correcciones de voz que enseña el usuario en el chat ("de → a"), aplicadas a cada frase escuchada. |
+| `RecordingStore.swift` / `RecordingsView.swift` | Grabaciones de audio de los lentes: convertir, transcribir, resumir con Claude, lista y detalle. |
 | `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
 | `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
@@ -160,9 +161,14 @@ están en Objective-C.
   los lentes graban solo audio; `audioCount` en el reporte tipo 1). Según la documentación del
   proyecto original son `.opus`. Etapa 1 (`RecordingStore.swift`): la importación por Wi-Fi también
   baja los audios a `Documents/Grabaciones` y anota en el registro "Archivos en los lentes: …" y,
-  por grabación, tamaño, primeros 48 bytes y si `AVAudioFile` la abre. Falta: con ese formato,
-  decodificar, transcribir (SFSpeech) y resumir con Claude; buscar en grabaciones; bajarlas solas
-  por Wi-Fi con Hotspot (TestFlight).
+  por grabación, tamaño y primeros 48 bytes. Etapa 2 (hecha, falta probar con una grabación real):
+  `RecordingStore` procesa de a una: `RecordingDecoder` prueba `AVAudioFile`, Ogg Opus (OpusHead,
+  48 kHz), paquetes `bc 59` y Opus de 40/80 bytes seguidos (16 kHz, 320 muestras) y deja un `.caf`;
+  transcribe con `SFSpeechURLRecognitionRequest` en el iPhone (sin límite de largo), aplica las
+  correcciones de voz, y pide a Claude TÍTULO/RESUMEN/PUNTOS CLAVE/PENDIENTES. Índice en
+  `Grabaciones/indice.json`; pantalla `RecordingsView` (Galería → Grabaciones de audio); herramienta
+  `buscar_grabaciones` (ClaudeTools llama al bloque `recordingSearch` que pone Swift). El registro
+  anota "Grabaciones: … audio leído (método)". Falta: bajarlas solas al detectar `audioCount` nuevo.
 - **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
   llegaba una foto de IA por Bluetooth mezcló las dos (llegó "512×384" de 95 KB, dañada) y los
   lentes rechazaron Wi-Fi/foto con "modo 4" o "modo 1" (ocupados). Ahora `WiFiImporter` espera a

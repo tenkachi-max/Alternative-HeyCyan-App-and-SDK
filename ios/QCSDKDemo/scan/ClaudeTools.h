@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// el aviso llega igual, pero como uno normal. Por defecto sí.
 @property (class, nonatomic) BOOL urgentReminders;
 
+/// Búsqueda en las grabaciones de audio (la pone RecordingStore, en Swift, al abrir la app).
+@property (nonatomic, copy, nullable) NSString *(^recordingSearch)(NSString *query);
+
 /// Llamar al abrir la app: toma las notificaciones y guarda lo que quedó pendiente.
 - (void)setUp;
 

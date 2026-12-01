@@ -215,6 +215,12 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
            @"description": @"Dice dónde y cuándo se desconectaron los lentes por última vez (la app guarda la ubicación del iPhone en ese momento). Úsala cuando la persona pregunte dónde dejó sus lentes o dónde están. Si quiere ir a buscarlos, usa abrir_ruta con las coordenadas que entrega.",
            @"input_schema": @{ @"type": @"object", @"properties": @{} } },
 
+        @{ @"name": @"buscar_grabaciones",
+           @"description": @"Busca en las grabaciones de audio que la persona hizo con los lentes (reuniones, clases, conversaciones, notas de voz): devuelve título, fecha, resumen y la transcripción. Úsala cuando pregunte qué se dijo, qué se acordó o qué quedó pendiente en una grabación, reunión o clase. Sin consulta, entrega las más recientes.",
+           @"input_schema": @{
+               @"type": @"object",
+               @"properties": @{ @"consulta": @{ @"type": @"string", @"description": @"Palabras clave (tema, persona, lugar). Vacío para las más recientes." } } } },
+
         @{ @"name": @"guardar_memoria",
            @"description": @"Guarda en la memoria personal algo que la persona quiere que recuerdes (dónde estacionó, dónde dejó algo, un dato, una preferencia). Úsala cuando diga recuerda que, acuérdate de, no olvides que, o algo parecido. Escribe el dato completo y claro, en tercera persona, con el lugar y los detalles (por ejemplo: Estacionó en el nivel -2, sector B, del mall). Si es algo que se ve en la foto, incluye lo importante que se ve.",
            @"input_schema": @{
@@ -246,6 +252,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if ([name isEqualToString:@"buscar_lugares_cercanos"]) return @"Buscando lugares cercanos…";
     if ([name isEqualToString:@"abrir_ruta"]) return @"Abriendo Mapas…";
     if ([name isEqualToString:@"guardar_memoria"]) return @"Guardando en la memoria…";
+    if ([name isEqualToString:@"buscar_grabaciones"]) return @"Buscando en tus grabaciones…";
     if ([name isEqualToString:@"ubicacion_lentes"]) return @"Buscando dónde quedaron los lentes…";
     if ([name isEqualToString:@"buscar_memoria"]) return @"Buscando en la memoria…";
     if ([name isEqualToString:@"borrar_memoria"]) return @"Borrando de la memoria…";
@@ -266,6 +273,12 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
         [self searchPlaces:input completion:done];
     } else if ([name isEqualToString:@"abrir_ruta"]) {
         [self openRoute:input completion:done];
+    } else if ([name isEqualToString:@"buscar_grabaciones"]) {
+        NSString *query = [self stringFrom:input key:@"consulta"];
+        NSString *(^search)(NSString *) = self.recordingSearch;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            done(search ? search(query) : @"Las grabaciones no están disponibles.", search == nil);
+        });
     } else if ([name isEqualToString:@"ubicacion_lentes"]) {
         BOOL connected = [GlassesHub shared].state == QCStateConnected;
         done([[GlassesLocator shared] describeForAssistant:connected], NO);

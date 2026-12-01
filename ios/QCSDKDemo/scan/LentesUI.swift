@@ -10,6 +10,8 @@ import UIKit
 @objc final class LentesUI: NSObject {
     @objc static func makeRootViewController() -> UIViewController {
         LiveActivityController.shared.setUp()
+        ClaudeTools.shared().recordingSearch = { query in RecordingStore.shared.searchForAssistant(query) }
+        _ = RecordingStore.shared   // procesa grabaciones pendientes
         let host = UIHostingController(rootView: RootView())
         host.view.backgroundColor = .black
         host.overrideUserInterfaceStyle = .dark

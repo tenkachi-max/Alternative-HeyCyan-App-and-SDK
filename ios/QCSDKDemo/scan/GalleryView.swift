@@ -17,6 +17,8 @@ struct GalleryView: View {
     @EnvironmentObject var glasses: GlassesModel
     @State private var filter: Filter = .all
     @State private var selected: GalleryItem?
+    @State private var showRecordings = false
+    @ObservedObject private var recordings = RecordingStore.shared
     @Namespace private var filterNamespace
 
     private var filtered: [GalleryItem] {
@@ -55,6 +57,7 @@ struct GalleryView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     importCard
+                    recordingsCard
                     filterBar
                     if filtered.isEmpty {
                         empty
@@ -118,6 +121,28 @@ struct GalleryView: View {
         .buttonStyle(ScaleButtonStyle())
         .disabled(!glasses.connected)
         .opacity(glasses.connected ? 1 : 0.6)
+    }
+
+    private var recordingsCard: some View {
+        Button { showRecordings = true } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle().fill(Color.orange.opacity(0.2)).frame(width: 46, height: 46)
+                    Image(systemName: "waveform").foregroundColor(.orange).font(.system(size: 19, weight: .semibold))
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Grabaciones de audio").font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                    Text(recordings.items.isEmpty ? "Transcripción y resumen con la IA"
+                         : "\(recordings.items.count) grabaciones" + (recordings.items.contains { $0.status == .processing || $0.status == .pending } ? " · procesando…" : ""))
+                        .font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundColor(Theme.textSecondary)
+            }
+            .card(padding: 14)
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .sheet(isPresented: $showRecordings) { RecordingsView() }
     }
 
     private var filterBar: some View {
