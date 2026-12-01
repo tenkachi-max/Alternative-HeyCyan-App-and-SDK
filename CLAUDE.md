@@ -222,7 +222,12 @@ están en Objective-C.
   repite el paso en 4 s; entre pasos espera 8 s. `bc fd …` son paquetes del canal de imagen (el
   último trae el final del JPEG `ff d9`). Ese día 2,2 dio 384×288 con **67 KB** (en la mañana 26 KB):
   la compresión que guardan los lentes sigue subiendo; idea: restablecerla sacando una foto de IA
-  desde la app oficial HeyCyan. Por Bluetooth la foto llega a
+  desde la app oficial HeyCyan. **Probado:** después de sacar una foto de IA en la app oficial
+  HeyCyan, la foto del gesto en nuestra app llegó en **960×720 con 73 KB en 12,8 s** (la compresión
+  volvió a ser buena). En el video del usuario, la app oficial tarda ~25 s en mostrar su propia foto:
+  nuestra app ya es más rápida. Se quitó el botón de calibración de Ajustes (las combinaciones raras
+  como 4,0 parecen dejar mala la compresión); `runPhotoCalibration:` sigue en el código. Para
+  restablecer: una foto de IA desde HeyCyan. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto

@@ -446,7 +446,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         // de voz" un segundo después: cortaba la conversación sin que nadie apretara nada.
         if (self.listening && self.transcript.length == 0 && self.listenStartedAt &&
             [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] < 2.5 &&
-            ([GlassesHub shared].photoInTransit || [GlassesHub shared].photoChunkCount > 0)) {
+            [GlassesHub shared].photoInTransit) {
             [self log:@"Botón de voz automático al empezar a escuchar (había una foto en camino): se ignora"];
             return;
         }
