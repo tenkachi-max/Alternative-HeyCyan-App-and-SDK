@@ -328,6 +328,7 @@ struct ImportSheet: View {
                     header
                     content
                 }
+                .frame(maxWidth: .infinity)
                 .padding(20)
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: importer.phase)
             }
@@ -340,7 +341,7 @@ struct ImportSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .lentesSheet()
         .onAppear { if importer.phase == .idle { importer.start(onlyLatestPhoto: onlyLatestForHD) } }
         .onDisappear { importer.cancel() }
     }

@@ -245,7 +245,7 @@ struct ApiKeySheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { presentationMode.wrappedValue.dismiss() } } }
         }
-        .preferredColorScheme(.dark)
+        .lentesSheet()
     }
 }
 

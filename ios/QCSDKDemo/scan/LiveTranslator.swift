@@ -354,6 +354,7 @@ struct TranslateView: View {
         .padding(16)
         .background(Theme.background.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .accentColor(Theme.accent)
         .onDisappear { translator.stop() }
     }
 

@@ -17,6 +17,9 @@ import UIKit
         let host = UIHostingController(rootView: RootView())
         host.view.backgroundColor = .black
         host.overrideUserInterfaceStyle = .dark
+        // El celeste de la app también en lo que se abre encima (hojas, alertas, pantallas antiguas).
+        host.view.tintColor = UIColor(Theme.accent)
+        DispatchQueue.main.async { host.view.window?.tintColor = UIColor(Theme.accent) }
         return host
     }
 }
@@ -94,6 +97,7 @@ struct RootView: View {
         .environmentObject(gallery)
         .environmentObject(expiry)
         .preferredColorScheme(.dark)
+        .accentColor(Theme.accent)
         .fullScreenCover(isPresented: $router.showTranslator) {
             TranslateView()
                 .environmentObject(router).environmentObject(glasses).environmentObject(assistant)

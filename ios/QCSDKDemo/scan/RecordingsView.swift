@@ -62,7 +62,7 @@ struct RecordingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
+        .lentesSheet()
     }
 }
 

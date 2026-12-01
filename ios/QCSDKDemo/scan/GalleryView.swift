@@ -329,7 +329,7 @@ struct MediaDetailView: View {
             .navigationTitle("Preguntar a la IA")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .preferredColorScheme(.dark)
+        .lentesSheet()
     }
 }
 

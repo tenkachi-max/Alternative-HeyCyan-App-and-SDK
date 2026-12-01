@@ -343,6 +343,7 @@ struct CorrectionSheet: View {
             }
             .onAppear { if text.isEmpty { text = entry.question } }
         }
+        .lentesSheet()
     }
 
     private var clean: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }

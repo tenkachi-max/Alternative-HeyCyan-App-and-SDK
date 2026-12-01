@@ -34,6 +34,15 @@ struct CardModifier: ViewModifier {
 
 extension View {
     func card(padding: CGFloat = 16) -> some View { modifier(CardModifier(padding: padding)) }
+
+    /// Estilo común de las pantallas que se abren encima (hojas): una sola columna a lo ancho (en
+    /// los iPhone grandes se veía una columna angosta con bordes grises), fondo oscuro y el celeste
+    /// de la app en botones y enlaces (antes algunos salían en azul del sistema).
+    func lentesSheet() -> some View {
+        self.navigationViewStyle(.stack)
+            .preferredColorScheme(.dark)
+            .accentColor(Theme.accent)
+    }
 }
 
 struct PillButtonStyle: ButtonStyle {
