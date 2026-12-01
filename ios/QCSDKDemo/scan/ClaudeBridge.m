@@ -627,19 +627,47 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)waitForPhotoThenListen {
+    BOOL already = self.waitingPhotoToListen;
     self.waitingPhotoToListen = YES;
     self.photoWaitStarted = [NSDate date];
-    [self setStatus:@"Recibiendo la foto de los lentes…"];
-    [self log:@"Foto en camino: se espera antes de escuchar"];
+    if (!already) {
+        [self setStatus:@"Recibiendo la foto de los lentes…"];
+        [self log:@"Foto en camino: se espera antes de escuchar"];
+    } else {
+        [self log:@"Otro aviso de foto: se sigue esperando"];
+    }
     [self.photoWaitTimer invalidate];
     __weak typeof(self) weakSelf = self;
-    self.photoWaitTimer = [NSTimer scheduledTimerWithTimeInterval:12.0 repeats:NO block:^(NSTimer *timer) {
+    // Se revisa cada segundo: mientras sigan llegando trozos se espera (las fotos grandes tardan
+    // 15–20 s); si no empieza o se detiene, se escucha igual. Antes era un plazo fijo de 12 s y
+    // escuchar por datos cortaba la foto justo antes de terminar.
+    self.photoWaitTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || !self.waitingPhotoToListen) return;
-        self.waitingPhotoToListen = NO;
-        [self log:@"La foto no llegó en 12 s: se escucha igual"];
-        [self promptThenListen];
+        if (!self || !self.waitingPhotoToListen) { [timer invalidate]; return; }
+        [self checkPhotoWait];
     }];
+}
+
+/// ¿La foto sigue llegando? (trozos en los últimos 3 s)
+- (BOOL)photoStillArriving {
+    GlassesHub *hub = [GlassesHub shared];
+    NSTimeInterval idle = [hub secondsSinceLastPhotoChunk];
+    return hub.photoChunkCount > 0 && idle >= 0 && idle < 3.0;
+}
+
+- (void)checkPhotoWait {
+    NSInteger chunks = [GlassesHub shared].photoChunkCount;
+    NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:self.photoWaitStarted];
+    BOOL flowing = [self photoStillArriving];
+    if (chunks > 0) [self setStatus:[NSString stringWithFormat:@"Recibiendo la foto de los lentes… (%ld trozos)", (long)chunks]];
+    NSString *reason = nil;
+    if (elapsed > 45) reason = @"pasaron 45 s";
+    else if (chunks == 0 && elapsed > 10) reason = @"no empezó a llegar en 10 s";
+    else if (chunks > 0 && !flowing) reason = [NSString stringWithFormat:@"se detuvo con %ld trozos", (long)chunks];
+    if (!reason) return;
+    [self cancelPhotoWait];
+    [self log:[NSString stringWithFormat:@"La foto no llegó (%@): se escucha igual", reason]];
+    [self promptThenListen];
 }
 
 #pragma mark Aviso para hablar
@@ -1083,11 +1111,18 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         self.waitingQuestion = question;
         [self setStatus:@"Esperando la foto de los lentes…"];
         __weak typeof(self) weakSelf = self;
-        self.waitTimer = [NSTimer scheduledTimerWithTimeInterval:15.0 repeats:NO block:^(NSTimer *t) {
+        NSDate *waitStart = [NSDate date];
+        // Mínimo 15 s; si la foto sigue llegando, se espera hasta 45 s.
+        self.waitTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self.waitingForImage) return;
+            if (!self || !self.waitingForImage) { [t invalidate]; return; }
+            NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:waitStart];
+            if (elapsed < 15 || ([self photoStillArriving] && elapsed < 45)) return;
+            [t invalidate];
+            self.waitTimer = nil;
             self.waitingForImage = NO;
             self.expectingImage = NO;
+            [self log:[NSString stringWithFormat:@"La foto no llegó en %.0f s después de la pregunta", elapsed]];
             [self speak:@"No me llegó la foto de los lentes. Intenta de nuevo." thenListen:NO followUp:NO];
         }];
         return;

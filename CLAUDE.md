@@ -162,12 +162,20 @@ están en Objective-C.
   conectar. **Probado:** calidades 6, 8 y 10 se aceptan (`02 01 06 ff ff`) pero los lentes no
   sacan la foto: llegan varios "foto lista" con `index=511, count=0` y `bc fd 05 00 … 01 00 00 00 00`.
   `GlassesHub` trata `count == 0`/`index == 511` como foto fallida (no avisa a ClaudeBridge) y el
-  respaldo de 4 s de `takeAIPhoto` la pide de nuevo con el SDK. Por Bluetooth la foto llega a
+  respaldo de 4 s de `takeAIPhoto` la pide de nuevo con el SDK. **Probado:** `02 01 06 05 05`
+  solo (sin disparo) **sí saca una foto** (index 1, 3 s después), así que no sirve mandarlo al
+  conectar. Después de esa prueba las fotos (gesto y app) llegaron con `count` 3–4 veces mayor
+  (17408–29696 en vez de 5888–9472) y más de 80 trozos en 13 s sin terminar: parecen fotos más
+  grandes (¿`count` × 4 ≈ bytes?). Falta ver la resolución de una que llegue completa. Por eso las
+  esperas de foto ya no son fijas: `checkPhotoWait` espera mientras sigan llegando trozos (máx.
+  45 s) y `GlassesHub` ya no pide otra foto si una se detuvo a medias. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
-  si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto (máx. 12 s,
-  `waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
-  Si llega otro aviso de foto durante la espera, el plazo de 12 s parte de nuevo; si llega
+  si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto
+  (`waitForPhotoThenListen`) antes de decir "Te escucho"; el botón de voz no interrumpe esa espera.
+  La espera sigue mientras lleguen trozos (`photoChunkCount`, `secondsSinceLastPhotoChunk`):
+  se rinde si no empieza en 10 s, si se detiene 3 s o a los 45 s. Si llega otro aviso de foto
+  durante la espera, el plazo parte de nuevo; si llega
   mientras escucha por datos y todavía no hablaste, se pausa la escucha y se espera la foto.
 
 ### Audio (importante)

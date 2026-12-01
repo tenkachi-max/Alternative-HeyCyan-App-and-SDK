@@ -168,6 +168,13 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     }
 }
 
+- (NSInteger)photoChunkCount { return self.photoChunks; }
+
+- (NSTimeInterval)secondsSinceLastPhotoChunk {
+    if (self.photoChunks == 0 || !self.lastChunkAt) return -1;
+    return [[NSDate date] timeIntervalSinceDate:self.lastChunkAt];
+}
+
 - (void)photoChunkArrived {
     NSDate *now = [NSDate date];
     if (self.photoChunks == 0) self.firstChunkAt = now;
@@ -215,11 +222,17 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
             self.slowPhotoLogged = YES;
             [self addLog:[NSString stringWithFormat:@"La foto viene lenta (%@)", [self transferSummary]]];
         }
-        if (attempt < 12) again();  // hasta unos 30 s en total
+        if (attempt < 25) again();  // hasta unos 50 s en total (las fotos grandes tardan)
         else [self addLog:[NSString stringWithFormat:@"La foto no terminó de llegar (%@)", [self transferSummary]]];
         return;
     }
     if (sinceReady < 10) { again(); return; }  // todavía no empieza: darle unos segundos
+    if (self.photoChunks > 0) {
+        // Empezó a llegar y se detuvo (por ejemplo, porque se empezó a escuchar por datos): pedir
+        // otra foto ahora solo enredaría la conversación en curso.
+        [self addLog:[NSString stringWithFormat:@"La foto se detuvo a medias (%@)", [self transferSummary]]];
+        return;
+    }
     BOOL recentlyRequested = self.lastAutoPhotoRequest && [[NSDate date] timeIntervalSinceDate:self.lastAutoPhotoRequest] < 15;
     if (recentlyRequested) {
         [self addLog:[NSString stringWithFormat:@"La foto no llegó (%@)", [self transferSummary]]];
