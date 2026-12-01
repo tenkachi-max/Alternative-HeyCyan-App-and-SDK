@@ -88,6 +88,7 @@ están en Objective-C.
 | `ClaudeStream.h/.m` | Una llamada con `"stream": true`: lee los eventos SSE, avisa cada trozo de texto y entrega el mensaje armado con los mismos bloques que sin streaming (para devolverlos tal cual). |
 | `GlassesVoiceStream.h/.m` | Voz de los lentes como datos por Bluetooth LE (modo reconocimiento de voz + latido cada 1 s), decodificada de Opus a PCM 16 kHz. |
 | `AudioProbe.h/.m` | Prueba de diagnóstico de canales de audio (Ajustes → Lentes → "Prueba: ¿la voz llega como datos?"). |
+| `VoiceCorrections.h/.m` | Correcciones de voz que enseña el usuario en el chat ("de → a"), aplicadas a cada frase escuchada. |
 | `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
 | `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
 | `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
@@ -264,6 +265,11 @@ están en Objective-C.
   iPhone por 5 min), `addsPunctuation` (iOS 16) y `contextualStrings` (palabras comunes y nombres
   propios de la memoria). Hasta 2 lecturas alternativas (`transcriptions`) se agregan al mensaje
   para que Claude adivine la intención. El registro anota "Escuché: «…»" y "Otras lecturas".
+- Correcciones de voz (`VoiceCorrections`, `Documents/correcciones_voz.json`): en el chat, "Corregir"
+  bajo cada respuesta abre `CorrectionSheet`; se compara lo entendido con lo corregido (subsecuencia
+  común de palabras) y cada tramo cambiado (hasta 4 palabras) se guarda como "de → a". `finishListening`
+  las aplica a cada frase escuchada ("Corregido con tus correcciones" en el registro) y las palabras
+  correctas van a `contextualStrings`. Lista en Ajustes → Asistente → Correcciones de voz.
 - Aviso para hablar: un bip de dos tonos (`promptThenListen`, ajuste "Bip para hablar") en vez de
   decir "Te escucho" (más rápido).
 - Las respuestas se leen en voz alta: texto plano, sin markdown ni URLs (`cleanForSpeech`).

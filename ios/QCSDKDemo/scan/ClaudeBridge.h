@@ -44,6 +44,9 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 @property (nonatomic, readonly) NSArray<NSDictionary *> *entries;
 - (nullable UIImage *)imageForEntry:(NSDictionary *)entry;
 - (void)clearEntries;
+/// Cambia el texto de la pregunta de una entrada del historial (corrección de lo que se entendió).
+/// La entrada se busca por su fecha. Devuelve NO si no la encontró.
+- (BOOL)updateQuestion:(NSString *)question forEntryDated:(NSDate *)date NS_SWIFT_NAME(updateQuestion(_:forEntryDated:));
 
 /// Llamar cuando llega una foto de IA desde los lentes.
 - (void)handleGlassesImage:(NSData *)imageData;

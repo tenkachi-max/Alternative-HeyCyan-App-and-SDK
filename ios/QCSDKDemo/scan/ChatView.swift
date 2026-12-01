@@ -216,6 +216,7 @@ struct MessagePair: View {
     let onImageTap: (UIImage) -> Void
     @State private var image: UIImage?
     @State private var showShare = false
+    @State private var showCorrect = false
 
     private var shareItems: [Any] {
         var items: [Any] = [entry.question + "\n\n" + entry.answer]
@@ -267,6 +268,11 @@ struct MessagePair: View {
                             Image(systemName: "doc.on.doc")
                         }
                         Button { showShare = true } label: { Image(systemName: "square.and.arrow.up") }
+                        if !entry.question.isEmpty {
+                            Button { showCorrect = true } label: {
+                                Label("Corregir", systemImage: "character.cursor.ibeam").font(.system(size: 13))
+                            }
+                        }
                     }
                     .font(.system(size: 13))
                     .foregroundColor(Theme.textSecondary)
@@ -283,6 +289,77 @@ struct MessagePair: View {
         }
         .sheet(isPresented: $showShare) {
             ShareSheet(items: shareItems)
+        }
+        .sheet(isPresented: $showCorrect) {
+            CorrectionSheet(entry: entry)
+        }
+    }
+}
+
+// MARK: - Corregir lo que se entendió
+
+/// Corrige el texto de una pregunta mal entendida. Las palabras cambiadas se guardan como
+/// correcciones de voz y se aplican solas en las próximas preguntas.
+struct CorrectionSheet: View {
+    let entry: ChatEntry
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var text = ""
+    @State private var learned: [String] = []
+    @State private var saved = false
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section(header: Text("Lo que entendió"), footer: Text("Corrige las palabras mal escritas o mal entendidas. La app aprende el cambio y lo arregla sola la próxima vez que lo digas.")) {
+                    Text(entry.question).foregroundColor(Theme.textSecondary)
+                }
+                Section(header: Text("Lo que dijiste")) {
+                    TextEditor(text: $text)
+                        .frame(minHeight: 90)
+                }
+                if saved {
+                    Section(header: Text("Aprendido")) {
+                        if learned.isEmpty {
+                            Text("No hubo palabras distintas para aprender (solo cambió la puntuación o las mayúsculas).")
+                                .foregroundColor(Theme.textSecondary)
+                        } else {
+                            ForEach(learned, id: \.self) { Text($0) }
+                        }
+                    }
+                }
+                Section {
+                    Button { save(ask: false) } label: { Label("Guardar corrección", systemImage: "checkmark") }
+                        .disabled(clean.isEmpty || clean == entry.question)
+                    Button { save(ask: true) } label: { Label("Guardar y volver a preguntar", systemImage: "arrow.clockwise") }
+                        .disabled(clean.isEmpty)
+                }
+            }
+            .navigationTitle("Corregir")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(saved ? "Listo" : "Cancelar") { presentationMode.wrappedValue.dismiss() }
+                }
+            }
+            .onAppear { if text.isEmpty { text = entry.question } }
+        }
+    }
+
+    private var clean: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save(ask: Bool) {
+        let fixed = clean
+        guard !fixed.isEmpty else { return }
+        if fixed != entry.question {
+            learned = VoiceCorrections.shared().learn(from: entry.question, corrected: fixed)
+            _ = ClaudeBridge.shared().updateQuestion(fixed, forEntryDated: entry.date)
+            GlassesHub.shared().logEvent("Corrección guardada: " + (learned.isEmpty ? "(sin palabras nuevas)" : learned.joined(separator: " · ")))
+        }
+        saved = true
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if ask {
+            AssistantModel.shared.ask(fixed, image: nil, speak: false)
+            presentationMode.wrappedValue.dismiss()
         }
     }
 }

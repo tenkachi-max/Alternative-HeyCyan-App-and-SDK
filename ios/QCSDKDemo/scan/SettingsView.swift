@@ -92,6 +92,9 @@ struct SettingsView: View {
                     NavigationLink(destination: MemoryView()) {
                         row("brain.head.profile", "Memoria", detail: "\(ClaudeMemory.shared().items.count)")
                     }
+                    NavigationLink(destination: VoiceCorrectionsView()) {
+                        row("character.cursor.ibeam", "Correcciones de voz", detail: "\(VoiceCorrections.shared().items.count)")
+                    }
                 }
 
                 Section(header: Text("Voz")) {
@@ -356,6 +359,46 @@ struct AudioSettingsView: View {
 // MARK: - Registro de eventos
 
 // MARK: - Memoria personal
+
+struct VoiceCorrectionsView: View {
+    @State private var items: [[AnyHashable: Any]] = []
+    @State private var confirmClear = false
+
+    var body: some View {
+        List {
+            Section(footer: Text("Cuando el asistente entiende mal una palabra, toca \"Corregir\" bajo la respuesta en el chat y escribe lo que dijiste. La app aprende el cambio y lo arregla sola las próximas veces. Para borrar una, desliza hacia la izquierda.")) {
+                if items.isEmpty {
+                    Text("Todavía no hay correcciones.").foregroundColor(Theme.textSecondary)
+                }
+                ForEach(items.indices, id: \.self) { i in
+                    HStack(spacing: 8) {
+                        Text(items[i]["de"] as? String ?? "").foregroundColor(Theme.textSecondary).strikethrough()
+                        Image(systemName: "arrow.right").font(.system(size: 12)).foregroundColor(Theme.textSecondary)
+                        Text(items[i]["a"] as? String ?? "")
+                    }
+                }
+                .onDelete { offsets in
+                    for i in offsets.sorted(by: >) { VoiceCorrections.shared().remove(at: i) }
+                    reload()
+                }
+            }
+            if !items.isEmpty {
+                Section {
+                    Button(role: .destructive) { confirmClear = true } label: { Label("Borrar todas", systemImage: "trash") }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle("Correcciones de voz")
+        .onAppear(perform: reload)
+        .alert("¿Borrar todas las correcciones?", isPresented: $confirmClear) {
+            Button("Borrar", role: .destructive) { VoiceCorrections.shared().removeAll(); reload() }
+            Button("Cancelar", role: .cancel) {}
+        }
+    }
+
+    private func reload() { items = VoiceCorrections.shared().items }
+}
 
 struct MemoryView: View {
     @State private var items: [[AnyHashable: Any]] = []

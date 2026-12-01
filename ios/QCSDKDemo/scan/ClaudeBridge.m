@@ -8,6 +8,7 @@
 #import "ClaudeStream.h"
 #import "GlassesVoiceStream.h"
 #import "ClaudeMemory.h"
+#import "VoiceCorrections.h"
 #import "LensSpeechPlayer.h"
 #import "GlassesHub.h"
 #import <AVFoundation/AVFoundation.h>
@@ -351,6 +352,22 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     NSString *name = entry[@"imagen"];
     if (![name isKindOfClass:[NSString class]]) return nil;
     return [UIImage imageWithContentsOfFile:[[self capturesDirURL] URLByAppendingPathComponent:name].path];
+}
+
+- (BOOL)updateQuestion:(NSString *)question forEntryDated:(NSDate *)date {
+    for (NSUInteger i = 0; i < self.mutableEntries.count; i++) {
+        NSDate *d = self.mutableEntries[i][@"fecha"];
+        if ([d isKindOfClass:[NSDate class]] && fabs([d timeIntervalSinceDate:date]) < 0.001) {
+            NSMutableDictionary *e = [self.mutableEntries[i] mutableCopy];
+            if (!e[@"pregunta_original"]) e[@"pregunta_original"] = e[@"pregunta"] ?: @"";
+            e[@"pregunta"] = question;
+            self.mutableEntries[i] = e;
+            [self saveEntries];
+            [[NSNotificationCenter defaultCenter] postNotificationName:ClaudeBridgeEntriesNotification object:self];
+            return YES;
+        }
+    }
+    return NO;
 }
 
 - (void)clearEntries {
@@ -1072,6 +1089,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         @"cajero", @"BancoEstado", @"Metro", @"micro", @"Uber", @"Chilexpress", @"Santiago", @"Providencia",
         @"Las Condes", @"Ñuñoa", @"Maipú", @"Puente Alto", @"La Florida", @"Hey Cyan", @"Claude",
         @"tradúceme", @"tradúcelo", @"qué es esto", @"qué dice", @"cuánto cuesta", @"cómo se llama"]];
+    [words addObjectsFromArray:[[VoiceCorrections shared] preferredWords]];
     NSCharacterSet *split = [[NSCharacterSet letterCharacterSet] invertedSet];
     for (NSDictionary *item in [[ClaudeMemory shared].items subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)40, [ClaudeMemory shared].items.count))]) {
         NSArray *parts = [item[@"texto"] componentsSeparatedByCharactersInSet:split];
@@ -1190,6 +1208,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (self.transcript.length) {
         [self log:[NSString stringWithFormat:@"Escuché%@: «%@»", self.recognitionOnServer ? @"" : @" (reconocimiento del iPhone)", question]];
         self.pendingAlternatives = [self alternativesFor:question];
+        // Correcciones que la persona enseñó en el chat ("nuño a" → "Ñuñoa").
+        NSString *fixed = [[VoiceCorrections shared] apply:question];
+        if (![fixed isEqualToString:question]) {
+            [self log:[NSString stringWithFormat:@"Corregido con tus correcciones: «%@»", fixed]];
+            question = fixed;
+        }
     }
     if (!image && self.expectingImage) {
         // La foto sigue transfiriéndose: esperarla un momento antes de enviar.

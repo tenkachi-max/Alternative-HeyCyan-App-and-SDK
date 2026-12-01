@@ -16,3 +16,4 @@
 #import "GlassesVoiceStream.h"
 #import "ClaudeMemory.h"
 #import "GlassesLocator.h"
+#import "VoiceCorrections.h"
