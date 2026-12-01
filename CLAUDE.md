@@ -64,15 +64,21 @@ la IA de HeyCyan. Está escrita en español de Chile.
    `scan/BuildInfo.swift`). Dale al usuario el código de 7 letras para que confirme que instaló la
    versión correcta: ya pasó que instaló un `.ipa` viejo (las descargas se llaman igual).
 
-5. **TestFlight (cuenta de desarrollador pagada, en configuración):** `.github/workflows/testflight.yml`
-   firma con firma automática en la nube (`-allowProvisioningUpdates` + clave de App Store Connect
-   con rol Admin) y sube con `xcodebuild -exportArchive` (`method app-store-connect`,
-   `destination upload`). Secretos: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID`;
-   variable opcional `IOS_BUNDLE_ID` (por defecto `cl.lentesia.asistente`, porque el bundle id del
-   proyecto es del autor original). Sin secretos el flujo no hace nada. Número de compilación =
-   `github.run_number`. Al pasar a TestFlight la app es **otra app** (otro bundle id): la clave de
-   la API se vuelve a escribir y la memoria se pasa con Ajustes → Asistente → Memoria → Copiar/Pegar.
-
+5. **TestFlight (funciona desde 2026-12-01; primera subida = compilación 17):** `.github/workflows/testflight.yml`
+   corre en cada push a `main` que toque la app (o a mano). Usa el **Xcode más nuevo** del Mac de
+   GitHub (Apple exige Xcode 26 o más; con 16.4 rechazó la subida por el SDK). La firma la hace
+   `ios/scripts/asc_signing.py` con la clave de App Store Connect: crea un certificado "Apple
+   Distribution" y perfiles App Store nuevos (app y `.widget`; el identificador del widget lo crea
+   si falta), archiva con firma manual (`PROVISIONING_PROFILE_SPECIFIER = $(LENTES_APP_PROFILE)` /
+   `$(LENTES_WIDGET_PROFILE)` en el proyecto, vacíos para la compilación normal), sube, y al final
+   revoca el certificado y borra los perfiles. (La firma automática fallaba: quedó un certificado de
+   desarrollo del primer intento sin su clave.) Secretos: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`,
+   `APPLE_TEAM_ID`; `IOS_BUNDLE_ID` opcional (por defecto `cl.lentesia.asistente`, registrado con
+   Access Wi-Fi Information, Hotspot y Time Sensitive). En App Store Connect la app se llama
+   "Lentes AI". Número de compilación = `github.run_number`. Al pasar a TestFlight la app es
+   **otra app** (otro bundle id): la clave de la API se vuelve a escribir y la memoria se pasa con
+   Ajustes → Asistente → Memoria → Copiar/Pegar. Con la cuenta pagada, lo instalado por Sideloadly
+   dura 1 año (Sideloadly creó su propio App ID `com.fersaiyan.cyanbridge.qcsdkdemo.<TeamID>`).
 6. Bundle id: la app y la extensión usan `LENTES_APP_ID` (app = `$(LENTES_APP_ID)`, extensión =
    `$(LENTES_APP_ID).widget`; mismo valor de antes). TestFlight sobrescribe `LENTES_APP_ID`, nunca
    `PRODUCT_BUNDLE_IDENTIFIER` (si no, la extensión quedaría con el mismo id que la app).
