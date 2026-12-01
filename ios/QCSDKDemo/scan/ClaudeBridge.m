@@ -246,7 +246,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         NSInteger n = [v integerValue];
         if (n >= ClaudeMicSourceGlassesCall && n <= ClaudeMicSourceGlassesData) return (ClaudeMicSource)n;
     }
-    return [d boolForKey:kPhoneMicKey] ? ClaudeMicSourcePhone : ClaudeMicSourceGlassesCall;  // ajuste antiguo
+    if ([d objectForKey:kPhoneMicKey]) {  // ajuste antiguo
+        return [d boolForKey:kPhoneMicKey] ? ClaudeMicSourcePhone : ClaudeMicSourceGlassesCall;
+    }
+    // Instalación nueva: la voz por datos (funciona con la app cerrada y no hace lentas las fotos).
+    return ClaudeMicSourceGlassesData;
 }
 
 + (void)setMicSource:(ClaudeMicSource)source {
@@ -440,9 +444,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         }
         // Al pasar los lentes a modo voz con una foto a medio enviar, ellos mismos mandan un "botón
         // de voz" un segundo después: cortaba la conversación sin que nadie apretara nada.
-        if (self.listening && self.listeningByData && self.transcript.length == 0 && self.listenStartedAt &&
-            [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] < 2.0 && [GlassesHub shared].photoChunkCount > 0) {
-            [self log:@"Botón de voz automático al empezar a escuchar (había una foto a medias): se ignora"];
+        if (self.listening && self.transcript.length == 0 && self.listenStartedAt &&
+            [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] < 2.5 &&
+            ([GlassesHub shared].photoInTransit || [GlassesHub shared].photoChunkCount > 0)) {
+            [self log:@"Botón de voz automático al empezar a escuchar (había una foto en camino): se ignora"];
             return;
         }
         if (self.busy) {

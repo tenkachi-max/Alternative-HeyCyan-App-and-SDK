@@ -649,10 +649,26 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 }
 
 - (void)takePhoto {
-    if (self.state != QCStateConnected) return;
-    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModePhoto success:^{} fail:^(NSInteger mode) {
-        [self addLog:[NSString stringWithFormat:@"No se pudo tomar la foto (modo %ld)", (long)mode]];
+    [self takePhotoWithCompletion:^(BOOL ok, NSInteger mode) {}];
+}
+
+- (void)takePhotoWithCompletion:(void (^)(BOOL, NSInteger))completion {
+    if (self.state != QCStateConnected) { completion(NO, -1); return; }
+    [QCSDKCmdCreator setDeviceMode:QCOperatorDeviceModePhoto success:^{
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(YES, 0); });
+    } fail:^(NSInteger mode) {
+        [self addLog:[NSString stringWithFormat:@"No se pudo tomar la foto (modo %ld: los lentes estaban ocupados)", (long)mode]];
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, mode); });
     }];
+}
+
+- (BOOL)photoInTransit {
+    if (!self.lastPhotoReady) return NO;
+    NSTimeInterval sinceReady = [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady];
+    if (sinceReady > 40) return NO;
+    if (self.lastImageAt && [self.lastImageAt timeIntervalSinceDate:self.lastPhotoReady] > -0.5) return NO;  // ya llegó
+    if (self.photoChunks == 0) return sinceReady < 10;                       // avisada, todavía no empieza
+    return [self secondsSinceLastPhotoChunk] < 4;                            // llegando
 }
 
 - (void)startVideo {
@@ -676,18 +692,32 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 }
 
 - (void)openWiFiTransfer:(void (^)(NSString *, NSString *, NSString *))completion {
+    [self openWiFiTransferAttempt:0 completion:completion];
+}
+
+/// Los lentes rechazan el Wi-Fi si están ocupados (guardando una foto, mandando una foto de IA):
+/// se reintenta hasta 4 veces, cada 2 s, antes de rendirse.
+- (void)openWiFiTransferAttempt:(NSInteger)attempt completion:(void (^)(NSString *, NSString *, NSString *))completion {
     if (self.state != QCStateConnected) {
         completion(nil, nil, @"Los lentes no están conectados por Bluetooth.");
         return;
     }
     [QCSDKCmdCreator openWifiWithMode:QCOperatorDeviceModeTransfer success:^(NSString *ssid, NSString *password) {
-        [self addLog:[NSString stringWithFormat:@"Wi-Fi de los lentes activo: %@", ssid ?: @"?"]];
+        [self addLog:[NSString stringWithFormat:@"Wi-Fi de los lentes activo: %@%@", ssid ?: @"?",
+                      attempt ? [NSString stringWithFormat:@" (intento %ld)", (long)attempt + 1] : @""]];
         dispatch_async(dispatch_get_main_queue(), ^{ completion(ssid, password, nil); });
     } fail:^(NSInteger mode) {
-        [self addLog:[NSString stringWithFormat:@"No se pudo activar el Wi-Fi (modo %ld)", (long)mode]];
+        [self addLog:[NSString stringWithFormat:@"No se pudo activar el Wi-Fi (modo %ld, intento %ld)", (long)mode, (long)attempt + 1]];
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(nil, nil, mode == QCOperatorDeviceModeVideo ? @"Los lentes están grabando video. Detén la grabación e intenta de nuevo."
-                                                                    : @"Los lentes no pudieron activar su Wi-Fi. Intenta de nuevo.");
+            if (mode == QCOperatorDeviceModeVideo) {
+                completion(nil, nil, @"Los lentes están grabando video. Detén la grabación e intenta de nuevo.");
+            } else if (attempt < 3) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self openWiFiTransferAttempt:attempt + 1 completion:completion];
+                });
+            } else {
+                completion(nil, nil, @"Los lentes no pudieron activar su Wi-Fi. Intenta de nuevo en unos segundos.");
+            }
         });
     }];
 }

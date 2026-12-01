@@ -28,6 +28,10 @@ extern NSString * const GlassesHubDidChangeNotification;
 
 /// Captura desde la app.
 - (void)takePhoto;
+/// Saca una foto normal (para la Foto HD). completion(NO, modo) si los lentes estaban ocupados.
+- (void)takePhotoWithCompletion:(void (^)(BOOL ok, NSInteger mode))completion NS_SWIFT_NAME(takePhoto(completion:));
+/// Hay una foto de IA en camino por Bluetooth (avisada y todavía no recibida).
+@property (nonatomic, readonly) BOOL photoInTransit;
 - (void)startVideo;
 - (void)stopVideo;
 

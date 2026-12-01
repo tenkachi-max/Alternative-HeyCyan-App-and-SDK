@@ -60,14 +60,43 @@ final class WiFiImporter: ObservableObject {
             phase = .failed("Conecta los lentes por Bluetooth primero.")
             return
         }
-        if onlyLatestPhoto {
-            // Foto HD: primero sacar una foto normal (8 MP) y luego traerla por Wi-Fi.
-            phase = .takingPhoto
-            let before = hub.photoCount
-            hub.takePhoto()
-            waitForNewPhoto(previousCount: before, attempt: 0)
-        } else {
-            openWiFi()
+        // Si viene llegando una foto de IA por Bluetooth, esperar a que termine: sacar otra foto o
+        // encender el Wi-Fi a la mitad la corta y llega dañada (franjas, mezclada).
+        waitWhilePhotoInTransit(attempt: 0) { [weak self] in
+            guard let self = self, !self.cancelled else { return }
+            if onlyLatestPhoto {
+                // Foto HD: primero sacar una foto normal (8 MP) y luego traerla por Wi-Fi.
+                self.takeHDPhoto(attempt: 0)
+            } else {
+                self.openWiFi()
+            }
+        }
+    }
+
+    private func waitWhilePhotoInTransit(attempt: Int, then next: @escaping () -> Void) {
+        guard hub.photoInTransit, attempt < 40 else { next(); return }
+        if attempt == 0 { hub.logEvent("Foto HD/importar: se espera que termine la foto de IA en camino") }
+        phase = .preparing
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.waitWhilePhotoInTransit(attempt: attempt + 1, then: next)
+        }
+    }
+
+    /// Saca la foto HD. Si los lentes están ocupados (por ejemplo, con el Wi-Fi de un intento
+    /// anterior todavía encendido), apaga el Wi-Fi y reintenta.
+    private func takeHDPhoto(attempt: Int) {
+        phase = .takingPhoto
+        let before = hub.photoCount
+        hub.takePhoto { [weak self] ok, mode in
+            guard let self = self, !self.cancelled else { return }
+            if ok {
+                self.waitForNewPhoto(previousCount: before, attempt: 0)
+            } else if attempt < 2 {
+                self.hub.stopWiFiTransfer()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.takeHDPhoto(attempt: attempt + 1) }
+            } else {
+                self.phase = .failed("Los lentes están ocupados y no pudieron sacar la foto. Espera unos segundos e intenta de nuevo.")
+            }
         }
     }
 

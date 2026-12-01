@@ -163,6 +163,17 @@ están en Objective-C.
   por grabación, tamaño, primeros 48 bytes y si `AVAudioFile` la abre. Falta: con ese formato,
   decodificar, transcribir (SFSpeech) y resumir con Claude; buscar en grabaciones; bajarlas solas
   por Wi-Fi con Hotspot (TestFlight).
+- **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
+  llegaba una foto de IA por Bluetooth mezcló las dos (llegó "512×384" de 95 KB, dañada) y los
+  lentes rechazaron Wi-Fi/foto con "modo 4" o "modo 1" (ocupados). Ahora `WiFiImporter` espera a
+  que termine la foto en camino (`photoInTransit`), `takePhotoWithCompletion:` reintenta apagando
+  el Wi-Fi anterior, y `openWiFiTransfer` reintenta 4 veces cada 2 s. La conexión automática al
+  Wi-Fi (Hotspot) funciona en TestFlight: "Reporte tipo 8 ip=…" y la lista llega sin la guía.
+  Reporte tipo 11 (value 36–47) aparece mientras el Wi-Fi está encendido (¿señal o progreso?).
+- Instalación nueva (TestFlight): la fuente de voz por defecto ahora es **voz por datos** (antes
+  era el micrófono de los lentes en modo llamada, que hace lentas las fotos y provocó el botón
+  automático que cortaba la conversación). El botón automático se ignora si hay una foto en camino
+  y la escucha empezó hace menos de 2,5 s, con cualquier micrófono.
 - Wi-Fi: `openWifiWithMode:Transfer` devuelve el SSID y la clave. Los lentes sirven
   `http://<ip>/files/media.config` (la lista de archivos) y `/files/<nombre>`; la IP suele ser
   `192.168.31.1`. Al terminar se apaga con `TransferStop`.
