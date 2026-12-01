@@ -175,7 +175,13 @@ están en Objective-C.
   `restoreFastPhotos` saca una "foto de ajuste" con la calidad elegida que no se le pregunta a la
   IA (y se ignora el botón automático que la sigue). Además, al empezar a escuchar por datos con
   una foto a medias, los lentes mandan solos un "botón de voz" ~1 s después: se ignora (si no,
-  cortaba la conversación y el respaldo pedía otra foto, en bucle). Por Bluetooth la foto llega a
+  cortaba la conversación y el respaldo pedía otra foto, en bucle). **Probado (2026-12-01):**
+  la foto del gesto usa la última calidad que recibieron los lentes (tras una foto de ajuste en 2,
+  el gesto llegó en 384×288). Hoy: 2 → 384×288, 26 KB, ~4 s; 3 → 512×384, 44–47 KB, 7–9 s;
+  4 → 640×480, 65 KB, 12 s. El día anterior 5 daba 576×432 con solo 27–42 KB (3,9–6,3 s): la
+  compresión cambió. Hipótesis: `02 01 06 <a> <b>` = tamaño y compresión. "Buscar la mejor foto
+  rápida" (`runPhotoCalibration:`) prueba 4,0 · 4,2 · 5,0 · 5,2 · 3,0 · 4,4 y termina con la
+  calidad elegida; anota resolución, KB y segundos de cada una. Por Bluetooth la foto llega a
   ~7 KB/s: una foto grande no es viable por ahí (8 MP ≈ 6 min); para eso está el Wi-Fi.
 - **La voz por datos corta la transferencia de una foto** (se detiene a los 8–14 trozos). Por eso,
   si hay una foto en camino y la fuente es voz por datos, `ClaudeBridge` espera la foto

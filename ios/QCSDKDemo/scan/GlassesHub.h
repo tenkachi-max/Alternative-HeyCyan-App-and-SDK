@@ -75,6 +75,11 @@ extern NSString * const GlassesHubDidChangeNotification;
 /// pregunta a la IA: los lentes recuerdan esa calidad y la foto del gesto vuelve a ser liviana.
 /// NO si los lentes no están conectados.
 - (BOOL)restoreFastPhotos;
+/// Prueba varias combinaciones del comando de foto (02 01 06 <a> <b>) con fotos de ajuste que no
+/// se le preguntan a la IA, una tras otra, y anota resolución, peso y tiempo de cada una.
+/// Termina con una foto en la calidad elegida (para dejarla como la de la doble pulsación).
+/// completion recibe el resumen (o un error) en el hilo principal.
+- (void)runPhotoCalibration:(void (^)(NSString *summary))completion NS_SWIFT_NAME(runPhotoCalibration(completion:));
 /// Prueba: toma una foto de IA con cualquier calidad (también fuera de 0–5), sin guardar el ajuste.
 - (void)takeAIPhotoWithQuality:(NSInteger)quality NS_SWIFT_NAME(takeAIPhoto(quality:));
 - (void)unbind;

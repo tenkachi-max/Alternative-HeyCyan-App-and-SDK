@@ -417,6 +417,7 @@ struct MemoryView: View {
 struct PhotoQualityView: View {
     @State private var quality = GlassesHub.aiPhotoQuality
     @State private var testResult = ""
+    @State private var calibrating = false
 
     static let levels: [(Int, String, String)] = [
         (-1, "Como antes", "La que entrega el SDK (512×384)."),
@@ -452,6 +453,15 @@ struct PhotoQualityView: View {
                 }
             }
             Section(footer: Text("Si la foto de la doble pulsación tarda mucho en llegar (más de 10 s), toca aquí: los lentes sacan una foto de ajuste con la calidad elegida arriba (no se le pregunta a la IA) y recuerdan esa calidad. Después prueba la doble pulsación.")) {
+                Button(calibrating ? "Calibrando… (no toques los lentes)" : "Buscar la mejor foto rápida (1–2 min)") {
+                    calibrating = true
+                    testResult = "Calibrando: los lentes sacarán unas 7 fotos de ajuste. Deja la app abierta."
+                    GlassesHub.shared().runPhotoCalibration { summary in
+                        calibrating = false
+                        testResult = "Resultado (también está en Eventos de los lentes):\n" + summary
+                    }
+                }
+                .disabled(calibrating)
                 Button("Restablecer fotos rápidas") {
                     testResult = GlassesHub.shared().restoreFastPhotos()
                         ? "Foto de ajuste pedida. Espera unos segundos y haz la doble pulsación."

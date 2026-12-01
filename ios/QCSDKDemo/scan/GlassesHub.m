@@ -43,6 +43,14 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 @property (nonatomic, strong) NSDate *lastPhotoFailedAt;
 @property (nonatomic, strong, nullable) NSDate *silentPhotoRequestedAt;  // foto de ajuste en curso
 @property (nonatomic, strong, nullable) NSDate *lastSilentPhotoAt;       // llegó la foto de ajuste
+// Calibración: combinaciones pendientes y resultados.
+@property (nonatomic, assign) BOOL calibrating;
+@property (nonatomic, strong) NSMutableArray<NSArray<NSNumber *> *> *calibrationQueue;
+@property (nonatomic, strong) NSMutableArray<NSString *> *calibrationResults;
+@property (nonatomic, strong, nullable) NSArray<NSNumber *> *calibrationCurrent;
+@property (nonatomic, strong, nullable) NSDate *calibrationStepAt;
+@property (nonatomic, assign) NSUInteger calibrationStep;
+@property (nonatomic, copy, nullable) void (^calibrationCompletion)(NSString *summary);
 @property (nonatomic, assign, readwrite) NSInteger photoCount;
 @property (nonatomic, assign, readwrite) NSInteger videoCount;
 @property (nonatomic, assign, readwrite) NSInteger audioCount;
@@ -283,6 +291,9 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
             self.lastPhotoFailedAt = [NSDate date];
             if (repeated) return @"foto fallida (repetido)";
             [self addLog:@"Los lentes no pudieron sacar la foto (0 bytes)"];
+            if (self.calibrating) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self calibrationStepDone:@"los lentes no sacaron la foto"]; });
+            }
             return @"FOTO FALLIDA";
         }
         if (self.lastPhotoReady && [[NSDate date] timeIntervalSinceDate:self.lastPhotoReady] < 1.0) return @"foto lista (repetido)";
@@ -526,7 +537,77 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
 
 /// ¿Hay una foto de ajuste en camino? (no se le pregunta a la IA)
 - (BOOL)silentPhotoActive {
+    if (self.calibrating) return YES;
     return self.silentPhotoRequestedAt && [[NSDate date] timeIntervalSinceDate:self.silentPhotoRequestedAt] < 45;
+}
+
+#pragma mark - Calibración de la foto
+
+- (void)runPhotoCalibration:(void (^)(NSString *))completion {
+    if (self.state != QCStateConnected) { completion(@"Los lentes no están conectados."); return; }
+    if (self.calibrating) { completion(@"Ya hay una calibración en curso."); return; }
+    if ([ClaudeBridge shared].busy) [[ClaudeBridge shared] stop];
+    // Hipótesis: el primer número es el tamaño y el segundo la compresión (la app oficial manda los
+    // dos iguales). Se prueban tamaños grandes con más compresión para que pesen menos.
+    NSMutableArray *combos = [@[ @[@4, @0], @[@4, @2], @[@5, @0], @[@5, @2], @[@3, @0], @[@4, @4] ] mutableCopy];
+    NSInteger q = [GlassesHub aiPhotoQuality];
+    if (q < 0) q = 2;
+    [combos addObject:@[@(q), @(q)]];  // al final, la elegida: la recuerdan los lentes para el gesto
+    self.calibrationQueue = combos;
+    self.calibrationResults = [NSMutableArray array];
+    self.calibrationCompletion = completion;
+    self.calibrating = YES;
+    [self addLog:[NSString stringWithFormat:@"Calibración de la foto: %lu fotos de ajuste (no se le preguntan a la IA)", (unsigned long)combos.count]];
+    [self calibrationNext];
+}
+
+- (void)calibrationNext {
+    if (!self.calibrating) return;
+    if (self.calibrationQueue.count == 0 || self.state != QCStateConnected) {
+        self.calibrating = NO;
+        self.calibrationCurrent = nil;
+        self.lastSilentPhotoAt = [NSDate date];
+        NSString *summary = self.calibrationResults.count ? [self.calibrationResults componentsJoinedByString:@"\n"] : @"Sin resultados.";
+        if (self.state != QCStateConnected) summary = [summary stringByAppendingString:@"\n(Se cortó: los lentes se desconectaron.)"];
+        [self addLog:[@"Calibración terminada:\n" stringByAppendingString:summary]];
+        void (^done)(NSString *) = self.calibrationCompletion;
+        self.calibrationCompletion = nil;
+        if (done) done(summary);
+        return;
+    }
+    NSArray<NSNumber *> *combo = self.calibrationQueue.firstObject;
+    [self.calibrationQueue removeObjectAtIndex:0];
+    self.calibrationCurrent = combo;
+    NSUInteger step = ++self.calibrationStep;
+    self.calibrationStepAt = [NSDate date];
+    uint8_t a = combo[0].unsignedCharValue, b = combo[1].unsignedCharValue;
+    uint8_t mode[5] = { 0x02, 0x01, 0x06, a, b };
+    [self addLog:[NSString stringWithFormat:@"Calibración: probando %d,%d", a, b]];
+    if (![self sendCommand:0x41 payload:[NSData dataWithBytes:mode length:5]]) {
+        [self calibrationStepDone:@"no encontré el canal de comandos"];
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        uint8_t shutter[3] = { 0x02, 0x01, 0x01 };
+        [self sendCommand:0x41 payload:[NSData dataWithBytes:shutter length:3]];
+    });
+    // Si no llega en 25 s, pasar a la siguiente.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.calibrating && self.calibrationStep == step) [self calibrationStepDone:@"no llegó en 25 s"];
+    });
+}
+
+/// Anota el resultado de la combinación en curso y sigue con la próxima (con una pausa).
+- (void)calibrationStepDone:(NSString *)result {
+    if (!self.calibrating || !self.calibrationCurrent) return;
+    NSArray<NSNumber *> *combo = self.calibrationCurrent;
+    self.calibrationCurrent = nil;
+    NSString *line = [NSString stringWithFormat:@"%@,%@ → %@", combo[0], combo[1], result];
+    [self.calibrationResults addObject:line];
+    [self addLog:[@"Calibración: " stringByAppendingString:line]];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self calibrationNext];
+    });
 }
 
 - (BOOL)restoreFastPhotos {
@@ -559,7 +640,7 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
     });
     // Si los lentes no avisan "foto lista", usar el método de siempre.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self.aiPhotoRequestedAt != requested) return;
+        if (self.aiPhotoRequestedAt != requested || self.calibrating) return;
         BOOL ready = self.lastPhotoReady && [self.lastPhotoReady timeIntervalSinceDate:requested] > 0;
         if (ready) return;
         [self addLog:@"Los lentes no respondieron a la foto con calidad: se pide como antes"];
@@ -690,6 +771,13 @@ NSString * const GlassesHubDidChangeNotification = @"GlassesHubDidChangeNotifica
         BOOL silent = [self silentPhotoActive];
         [self addLog:[NSString stringWithFormat:@"%@ (%@%lu bytes; %@)%@", silent ? @"Foto de ajuste recibida" : @"Foto de IA recibida", size,
                       (unsigned long)jpeg.length, [self transferSummary], complete ? @"" : @" POSIBLEMENTE INCOMPLETA"]];
+        if (self.calibrating) {
+            NSTimeInterval took = self.calibrationStepAt ? [[NSDate date] timeIntervalSinceDate:self.calibrationStepAt] : 0;
+            [self calibrationStepDone:[NSString stringWithFormat:@"%@%.0f KB en %.1f s%@", size, jpeg.length / 1024.0, took,
+                                       complete ? @"" : @" (incompleta)"]];
+            [self notify];
+            return;
+        }
         if (silent) {
             self.silentPhotoRequestedAt = nil;
             self.lastSilentPhotoAt = [NSDate date];
