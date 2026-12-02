@@ -106,6 +106,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) NSUInteger flowToken;
 // Rendimiento: tiempos por etapa y compatibilidad con la API.
 @property (nonatomic, strong) NSDate *listenStartedAt;
+/// Cuándo se tocó "Preguntar" en la app (para no confundir un botón automático de los lentes).
+@property (nonatomic, strong) NSDate *appAskAt;
 @property (nonatomic, assign) NSTimeInterval listenDuration;
 @property (nonatomic, strong) NSDate *firstTextAt;
 @property (nonatomic, strong) NSDate *firstSentenceAt;
@@ -450,6 +452,13 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             [self log:@"Botón de voz automático al empezar a escuchar (había una foto en camino): se ignora"];
             return;
         }
+        // Recién se tocó "Preguntar" en la app y todavía no se escucha nada: el aviso que mandan
+        // los lentes al pasar a modo voz no debe cortar la pregunta.
+        if (self.busy && self.transcript.length == 0 && self.appAskAt &&
+            [[NSDate date] timeIntervalSinceDate:self.appAskAt] < 3.0) {
+            [self log:@"Botón de voz justo después de Preguntar en la app: se ignora"];
+            return;
+        }
         if (self.busy) {
             [self endConversationFromButton];
             return;
@@ -563,6 +572,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.suspended) return;
         if (self.busy) [self log:[NSString stringWithFormat:@"Preguntar desde la app: se corta lo anterior (%@)", [self activityName]]];
+        else [self log:@"Preguntar desde la app"];
+        self.appAskAt = [NSDate date];
         BOOL photoComing = self.expectingImage;
         [self cancelEverything];
         self.endingConversation = NO;

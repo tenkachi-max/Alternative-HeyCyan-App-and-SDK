@@ -25,6 +25,7 @@ struct DevicesView: View {
                     if expiry.shouldWarn { ExpiryBanner() }
                     hero.riseIn()
                     if !glasses.connected, let seen = lastSeen.place { lastSeenCard(seen) }
+                    if !assistant.status.isEmpty { statusCapsule }
                     quickActions.riseIn(delay: 0.08)
                     capture.riseIn(delay: 0.16)
                     recentMedia.riseIn(delay: 0.24)
@@ -32,6 +33,9 @@ struct DevicesView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
+                .animation(.spring(response: 0.5, dampingFraction: 0.86), value: assistant.status.isEmpty)
+                .animation(.easeInOut(duration: 0.3), value: assistant.status)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: assistant.busy)
             }
             .background(AmbientBackground())
             .navigationTitle("Dispositivos")
@@ -138,12 +142,29 @@ struct DevicesView: View {
         }
     }
 
-    /// Estado de la IA en una línea corta para el botón "Preguntar" (sin los detalles entre paréntesis).
-    private var shortStatus: String {
-        var text = assistant.status.components(separatedBy: "\n").first ?? ""
-        if let paren = text.range(of: " (") { text = String(text[..<paren.lowerBound]) }
-        text = text.trimmingCharacters(in: .whitespaces)
-        return text.isEmpty ? "Trabajando…" : text
+    /// Rectángulo con lo que está haciendo la IA. Aparece y se va con una animación (antes saltaba
+    /// de golpe y empujaba la pantalla): crece desde arriba mientras lo de abajo baja suave, y el
+    /// texto cambia con un fundido.
+    private var statusCapsule: some View {
+        HStack(spacing: 12) {
+            AIOrb(active: assistant.busy, size: 34)
+            Text(assistant.status)
+                .font(.system(size: 15, weight: .medium))
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .id(assistant.status)
+                .transition(.opacity)
+            if assistant.busy {
+                Button { ClaudeBridge.shared().stop() } label: {
+                    Image(systemName: "stop.fill").font(.system(size: 14, weight: .semibold)).glassCircle(size: 36)
+                }
+                .buttonStyle(ScaleButtonStyle())
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .card(padding: 12)
+        .transition(.asymmetric(insertion: .scale(scale: 0.9, anchor: .top).combined(with: .opacity),
+                                removal: .scale(scale: 0.95, anchor: .top).combined(with: .opacity)))
     }
 
     // MARK: Accesos rápidos
@@ -152,12 +173,8 @@ struct DevicesView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Asistente")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                // Mientras la IA trabaja, este mismo botón muestra qué está haciendo y sirve para
-                // detenerla (antes aparecía un rectángulo de estado que movía toda la pantalla).
-                ActionTile(icon: assistant.busy ? "stop.fill" : "mic.fill",
-                           title: assistant.busy ? "Detener" : "Preguntar",
-                           subtitle: assistant.busy ? shortStatus : "Solo con la voz", gradient: true) {
-                    if assistant.busy { ClaudeBridge.shared().stop() } else { ClaudeBridge.shared().askByVoice() }
+                ActionTile(icon: "mic.fill", title: "Preguntar", subtitle: "Solo con la voz", gradient: true) {
+                    ClaudeBridge.shared().askByVoice()
                 }
                 ActionTile(icon: "camera.viewfinder", title: "Mirar y preguntar", subtitle: "Foto rápida", gradient: true) {
                     guard glasses.connected else { showScan = true; return }
