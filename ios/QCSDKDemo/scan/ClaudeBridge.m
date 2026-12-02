@@ -1307,7 +1307,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
              "Las fotos rápidas de los lentes son de baja resolución (unos 512 por 384 píxeles); las fotos HD son de varios megapíxeles. "
              "Tu respuesta se lee en voz alta, así que escribe solo texto plano: sin markdown, listas, viñetas, emojis, "
              "enlaces, URLs ni referencias a fuentes, y escribe números y unidades de forma que se puedan leer en voz alta. "
-             "La pregunta viene de un reconocimiento de voz y puede tener errores; interpreta la intención más probable.",
+             "La pregunta viene de un reconocimiento de voz que recibe la voz comprimida de los lentes y confunde palabras: "
+             "si una palabra no calza, piensa qué palabra que suene parecido tendría sentido (también con las otras lecturas) y usa la intención más probable. "
+             "Pero si aun así la frase no tiene sentido o hay dos interpretaciones muy distintas, no adivines ni respondas algo al azar: "
+             "di en una frase corta lo que entendiste y pregunta si era eso o pide que lo repita.",
             [NSTimeZone localTimeZone].name];
 }
 
