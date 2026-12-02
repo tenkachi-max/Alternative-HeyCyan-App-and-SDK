@@ -28,7 +28,28 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
     ClaudeMicSourceGlassesData = 2,
 };
 
+/// Reconocimiento de voz nuevo de Apple (iOS 26). Lo implementa Swift (ModernSpeech) y se lo
+/// entrega a ClaudeBridge al abrir la app. Los avisos llegan en el hilo principal.
+@protocol LentesSpeechEngine <NSObject>
+/// NO si la app se compiló sin el SDK de iOS 26 o el iPhone tiene una versión anterior.
+@property (nonatomic, readonly) BOOL engineAvailable;
+- (void)startWithWords:(NSArray<NSString *> *)words
+                onText:(void (^)(NSString *text))onText
+               onError:(void (^)(NSString *reason))onError NS_SWIFT_NAME(start(words:onText:onError:));
+/// Se puede llamar desde cualquier hilo (hilo de audio).
+- (void)appendBuffer:(AVAudioPCMBuffer *)buffer NS_SWIFT_NAME(append(_:));
+- (void)stop;
+/// Descarga el idioma si falta. El texto es para mostrar en Ajustes.
+- (void)prepareWithCompletion:(void (^)(NSString *message))completion NS_SWIFT_NAME(prepare(completion:));
+@end
+
 @interface ClaudeBridge : NSObject
+
+/// Motor de voz nuevo (lo pone Swift al abrir la app).
+@property (nonatomic, strong, nullable) id<LentesSpeechEngine> modernSpeech;
+/// Usar el motor de voz nuevo de Apple (iOS 26) en vez del reconocimiento de siempre. Por defecto NO.
++ (BOOL)modernRecognition;
++ (void)setModernRecognition:(BOOL)on;
 
 + (instancetype)shared;
 

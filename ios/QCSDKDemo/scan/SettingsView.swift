@@ -22,6 +22,8 @@ struct SettingsView: View {
     @State private var streaming = ClaudeBridge.streamingEnabled()
     @State private var beepCue = ClaudeBridge.beepCue()
     @State private var serverASR = ClaudeBridge.serverRecognition()
+    @State private var modernASR = ClaudeBridge.modernRecognition()
+    @State private var modernStatus = ""
     @State private var liveActivity = LiveActivityController.enabled
     @State private var urgentReminders = ClaudeTools.urgentReminders
     @State private var wakeWord = false
@@ -91,6 +93,23 @@ struct SettingsView: View {
                     Toggle(isOn: $serverASR) { rowLabel("waveform", "Entender la voz en línea (más preciso)") }
                         .tint(Theme.accent)
                         .onChange(of: serverASR) { ClaudeBridge.setServerRecognition($0) }
+                    if ClaudeBridge.shared().modernSpeech?.engineAvailable == true {
+                        // Reconocimiento nuevo de Apple (iOS 26), en el iPhone. Para comparar con el de siempre.
+                        Toggle(isOn: $modernASR) { rowLabel("cpu", "Motor de voz nuevo de Apple (iOS 26)") }
+                            .tint(Theme.accent)
+                            .onChange(of: modernASR) { on in
+                                ClaudeBridge.setModernRecognition(on)
+                                if on {
+                                    modernStatus = "Preparando el español…"
+                                    ClaudeBridge.shared().modernSpeech?.prepare { modernStatus = $0 }
+                                } else {
+                                    modernStatus = ""
+                                }
+                            }
+                        if !modernStatus.isEmpty {
+                            Text(modernStatus).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                        }
+                    }
                     if LiveActivityController.supported {
                         Toggle(isOn: $liveActivity) { rowLabel("lock.iphone", "Estado en la pantalla bloqueada") }
                             .tint(Theme.accent)

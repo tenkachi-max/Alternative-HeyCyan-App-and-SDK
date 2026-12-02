@@ -342,6 +342,14 @@ están en Objective-C.
   iPhone por 5 min), `addsPunctuation` (iOS 16) y `contextualStrings` (palabras comunes y nombres
   propios de la memoria). Hasta 2 lecturas alternativas (`transcriptions`) se agregan al mensaje
   para que Claude adivine la intención. El registro anota "Escuché: «…»" y "Otras lecturas".
+- **Motor de voz nuevo (iOS 26, a prueba):** `ModernSpeech.swift` (SpeechAnalyzer + SpeechTranscriber,
+  `es_CL` o el equivalente que dé `supportedLocale(equivalentTo:)`, `contextualStrings` vía
+  `AnalysisContext`). ClaudeBridge lo recibe como `id<LentesSpeechEngine> modernSpeech` (protocolo en
+  `ClaudeBridge.h`) y lo usa si está activo Ajustes → Asistente → "Motor de voz nuevo de Apple"
+  (`+modernRecognition`, `voz.motorNuevo`, por defecto no). Los trozos de audio pasan por
+  `feedAudio:request:` (motor nuevo o el de siempre). Si falla (idioma sin descargar, sin soporte) sigue
+  con el de siempre en la misma escucha y por 5 min. Registro: "Escuché (motor nuevo): «…»". Solo en la
+  compilación de TestFlight (Xcode 26, `#if compiler(>=6.2)`).
 - Correcciones de voz (`VoiceCorrections`, `Documents/correcciones_voz.json`): en el chat, "Corregir"
   bajo cada respuesta abre `CorrectionSheet`; se compara lo entendido con lo corregido (subsecuencia
   común de palabras) y cada tramo cambiado (hasta 4 palabras) se guarda como "de → a". `finishListening`

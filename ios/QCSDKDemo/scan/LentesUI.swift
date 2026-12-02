@@ -13,6 +13,7 @@ import UIKit
         ClaudeTools.shared().recordingSearch = { query in RecordingStore.shared.searchForAssistant(query) }
         _ = RecordingStore.shared   // procesa grabaciones pendientes
         AutoRecordingImporter.shared.setUp()
+        ClaudeBridge.shared().modernSpeech = ModernSpeech.shared
         ClaudeTools.shared().hdPhotoCapture = { completion in HDPhotoTool.shared.capture { data, message in completion(data, message) } }
         let host = UIHostingController(rootView: RootView())
         host.view.backgroundColor = .black

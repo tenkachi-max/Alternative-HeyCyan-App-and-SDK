@@ -120,6 +120,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
 // Reconocimiento de voz: último resultado (con sus lecturas alternativas) y fallas del modo en línea.
 @property (nonatomic, strong) SFSpeechRecognitionResult *lastRecognition;
+@property (atomic, assign) BOOL usingModern;                    // la escucha en curso usa el motor nuevo (iOS 26)
+@property (nonatomic, strong) NSDate *modernFailedAt;           // si falla, 5 min con el de siempre
 @property (nonatomic, assign) BOOL recognitionOnServer;        // la escucha en curso usa el servidor de Apple
 @property (nonatomic, strong) NSDate *serverRecognitionFailedAt;
 @property (nonatomic, copy) NSString *pendingAlternatives;   // otras lecturas, para la próxima pregunta
@@ -229,6 +231,15 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 + (void)setServerRecognition:(BOOL)on {
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:kServerASRKey];
     if (on) [ClaudeBridge shared].serverRecognitionFailedAt = nil;
+}
+
++ (BOOL)modernRecognition {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"voz.motorNuevo"];
+}
+
++ (void)setModernRecognition:(BOOL)on {
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"voz.motorNuevo"];
+    if (on) [ClaudeBridge shared].modernFailedAt = nil;
 }
 
 + (BOOL)streamingEnabled {
@@ -1017,8 +1028,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     NSError *error = nil;
     BOOL started = NO;
     @try {
+        __weak typeof(self) weakTapSelf = self;
         [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-            [req appendAudioPCMBuffer:buffer];
+            [weakTapSelf feedAudio:buffer request:req];
         }];
         [self.engine prepare];
         started = [self.engine startAndReturnError:&error];
@@ -1065,7 +1077,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self runRecognition:req followUp:followUp];
     __weak typeof(self) weakSelf = self;
     [[GlassesVoiceStream shared] startWithAudio:^(AVAudioPCMBuffer *buffer) {
-        [req appendAudioPCMBuffer:buffer];
+        [weakSelf feedAudio:buffer request:req];
     } failure:^(NSString *reason) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self || !self.listening || self.request != req) return;
@@ -1093,7 +1105,42 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (@available(iOS 16.0, *)) req.addsPunctuation = YES;
     req.contextualStrings = [self contextualWords];
     self.lastRecognition = nil;
+    // Motor nuevo de Apple (iOS 26), si está activo y no falló hace poco.
+    BOOL modernDown = self.modernFailedAt && [[NSDate date] timeIntervalSinceDate:self.modernFailedAt] < 300;
+    self.usingModern = [ClaudeBridge modernRecognition] && self.modernSpeech.engineAvailable && !modernDown;
     return req;
+}
+
+/// Entrega un trozo de audio al reconocimiento que corresponda (se llama desde el hilo de audio).
+- (void)feedAudio:(AVAudioPCMBuffer *)buffer request:(SFSpeechAudioBufferRecognitionRequest *)req {
+    if (self.usingModern) [self.modernSpeech appendBuffer:buffer];
+    else [req appendAudioPCMBuffer:buffer];
+}
+
+/// Reconocimiento con el motor nuevo. Si no funciona (idioma sin descargar, iPhone sin soporte),
+/// sigue con el de siempre en la misma escucha y lo deja así 5 minutos.
+- (void)startModernRecognition:(SFSpeechAudioBufferRecognitionRequest *)req {
+    __weak typeof(self) weakSelf = self;
+    [self.modernSpeech startWithWords:[self contextualWords] onText:^(NSString *text) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.listening || self.request != req || !self.usingModern) return;
+        self.transcript = text;
+        NSUInteger words = 0;
+        for (NSString *w in [text componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]) {
+            if (w.length > 0) words++;
+        }
+        self.lastSilence = words >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
+        [self restartSilenceTimer:self.lastSilence];
+    } onError:^(NSString *reason) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || !self.listening || self.request != req || !self.usingModern) return;
+        self.modernFailedAt = [NSDate date];
+        [self log:[NSString stringWithFormat:@"Motor de voz nuevo no funcionó (%@): se usa el de siempre por 5 min", reason]];
+        if (self.transcript.length) { [self finishListening]; return; }
+        self.usingModern = NO;
+        [self.modernSpeech stop];
+        [self startClassicRecognition:req];
+    }];
 }
 
 /// Palabras que el reconocimiento debería preferir: las de uso común con el asistente y los
@@ -1125,6 +1172,18 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self prewarmForImage:(self.pendingImage != nil || self.expectingImage)];
     [self setStatus:followUp ? @"¿Algo más? Te escucho…" : @"Escuchando…"];
 
+    if (self.usingModern) [self startModernRecognition:req];
+    else [self startClassicRecognition:req];
+
+    __weak typeof(self) weakSelf = self;
+    [self restartSilenceTimer:followUp ? kFollowUpTimeout : kNoSpeechTimeout];
+    self.maxTimer = [NSTimer scheduledTimerWithTimeInterval:kMaxListen repeats:NO block:^(NSTimer *t) {
+        [weakSelf finishListening];
+    }];
+}
+
+/// Reconocimiento de siempre (SFSpeechRecognizer, en línea o en el iPhone).
+- (void)startClassicRecognition:(SFSpeechAudioBufferRecognitionRequest *)req {
     __weak typeof(self) weakSelf = self;
     self.task = [self.recognizer recognitionTaskWithRequest:req resultHandler:^(SFSpeechRecognitionResult *result, NSError *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1149,11 +1208,6 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
             }
         });
     }];
-
-    [self restartSilenceTimer:followUp ? kFollowUpTimeout : kNoSpeechTimeout];
-    self.maxTimer = [NSTimer scheduledTimerWithTimeInterval:kMaxListen repeats:NO block:^(NSTimer *t) {
-        [weakSelf finishListening];
-    }];
 }
 
 - (void)restartSilenceTimer:(NSTimeInterval)interval {
@@ -1175,6 +1229,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     [self.maxTimer invalidate];     self.maxTimer = nil;
     if (self.engine.isRunning) [self.engine stop];
     @try { [self.engine.inputNode removeTapOnBus:0]; } @catch (NSException *e) {}
+    if (self.usingModern) {
+        self.usingModern = NO;
+        [self.modernSpeech stop];
+    }
     [self.request endAudio];
     [self.task cancel];
     self.task = nil;
@@ -1202,6 +1260,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     if (!self.listening) return;
     self.listenDuration = self.listenStartedAt ? [[NSDate date] timeIntervalSinceDate:self.listenStartedAt] : 0;
     BOOL followUp = self.isFollowUp;
+    NSString *engineNote = self.usingModern ? @" (motor nuevo)" : (self.recognitionOnServer ? @"" : @" (reconocimiento del iPhone)");
     [self cancelListening];
 
     NSString *question = [self.transcript stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -1222,7 +1281,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         }
     }
     if (self.transcript.length) {
-        [self log:[NSString stringWithFormat:@"Escuché%@: «%@»", self.recognitionOnServer ? @"" : @" (reconocimiento del iPhone)", question]];
+        [self log:[NSString stringWithFormat:@"Escuché%@: «%@»", engineNote, question]];
         self.pendingAlternatives = [self alternativesFor:question];
         // Correcciones que la persona enseñó en el chat ("nuño a" → "Ñuñoa").
         NSString *fixed = [[VoiceCorrections shared] apply:question];
