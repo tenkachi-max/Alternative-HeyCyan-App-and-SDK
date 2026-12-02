@@ -385,7 +385,12 @@ Versión probada: hardware A02BV_1.00.33_260511, firmware A02BV_V1.0. Aparecen r
    voz del iPhone. No retomarla salvo que lo pida.
 3. ~~**Memoria personal.**~~ Hecha y probada. Regla del prompt: "recuerda que…" va SIEMPRE a
    `guardar_memoria` y, si es algo con fecha u hora, también a `crear_recordatorio` (antes a veces
-   iba solo a Recordatorios y después no se encontraba en la memoria). "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
+   iba solo a Recordatorios y después no se encontraba en la memoria). Como la IA igual a veces se lo
+   saltaba, **la app lo asegura en código**: cada `crear_recordatorio` que funciona guarda también
+   "Recordatorio: … (notas), para el …" en la memoria (`-[ClaudeTools alsoRemember:result:]`), salvo
+   que la IA ya haya usado `guardar_memoria` en los últimos 90 s; si la IA lo guarda después, se
+   reemplaza el recuerdo automático por el suyo (no queda repetido). No se repite al guardar los
+   pendientes del iPhone bloqueado. "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
    - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
      `Documents/memoria.json`.
    - Pantalla en Ajustes para ver y borrar.

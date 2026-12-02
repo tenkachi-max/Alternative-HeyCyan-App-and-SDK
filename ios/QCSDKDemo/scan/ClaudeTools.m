@@ -18,6 +18,10 @@ typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 @property (nonatomic, strong) CLLocationManager *locationManager;
 @property (nonatomic, strong) NSMutableArray<LocationCompletion> *locationWaiters;
 @property (nonatomic, assign) BOOL processingPending;
+/// Último guardar_memoria de la IA y último recuerdo que la app guardó sola por un recordatorio.
+@property (nonatomic, strong) NSDate *lastMemorySaveAt;
+@property (nonatomic, copy) NSString *autoMemoryId;
+@property (nonatomic, strong) NSDate *autoMemoryAt;
 - (void)processPending;
 @end
 
@@ -172,7 +176,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 - (NSArray<NSDictionary *> *)toolDefinitions {
     return @[
         @{ @"name": @"crear_recordatorio",
-           @"description": @"Crea un recordatorio en la app Recordatorios del iPhone. Úsala cuando la persona diga anota, apunta, guarda, recuérdame o algo parecido. Si lo anotado describe algo de la foto, incluye en las notas lo importante que se ve (textos, códigos, cantidades, modelos).",
+           @"description": @"Crea un recordatorio en la app Recordatorios del iPhone. Úsala cuando la persona diga anota, apunta, agrega, guarda, recuérdame o algo parecido. La app lo guarda también en la memoria personal sola. Si lo anotado describe algo de la foto, incluye en las notas lo importante que se ve (textos, códigos, cantidades, modelos).",
            @"input_schema": @{
                @"type": @"object",
                @"properties": @{
@@ -271,7 +275,16 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if (![input isKindOfClass:[NSDictionary class]]) input = @{};
 
     if ([name isEqualToString:@"crear_recordatorio"]) {
-        [self createReminder:input completion:done];
+        // Todo recordatorio queda también en la memoria (a veces la IA solo creaba el recordatorio
+        // y después "¿qué te pedí recordar?" no lo encontraba). Al guardar los pendientes del
+        // iPhone bloqueado no se repite: ya se guardó cuando se pidió.
+        BOOL replay = self.processingPending;
+        [self createReminder:input completion:^(NSString *result, BOOL isError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (isError || replay) { done(result, isError); return; }
+                done([self alsoRemember:input result:result], NO);
+            });
+        }];
     } else if ([name isEqualToString:@"crear_evento_calendario"]) {
         [self createEvent:input completion:done];
     } else if ([name isEqualToString:@"buscar_lugares_cercanos"]) {
@@ -612,11 +625,51 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
             [[ClaudeMemory shared] spokenDate:item[@"fecha"]], item[@"id"]];
 }
 
+/// Guarda en la memoria el recordatorio recién creado, salvo que la IA ya haya usado
+/// guardar_memoria en esta misma pregunta. Devuelve el resultado para la IA con el aviso.
+- (NSString *)alsoRemember:(NSDictionary *)input result:(NSString *)result {
+    if (self.lastMemorySaveAt && -[self.lastMemorySaveAt timeIntervalSinceNow] < 90) {
+        return [result stringByAppendingString:@" (Ya está también en la memoria.)"];
+    }
+    NSString *title = [self stringFrom:input key:@"titulo"];
+    if (title.length == 0) return result;
+    NSString *notes = [self stringFrom:input key:@"notas"];
+    NSString *when = [self stringFrom:input key:@"fecha_hora"];
+    NSMutableString *text = [NSMutableString stringWithFormat:@"Recordatorio: %@", title];
+    if (notes.length > 0) [text appendFormat:@" (%@)", notes];
+    if (when.length > 0) {
+        BOOL hasTime = NO;
+        NSDate *date = [self parseDate:when hasTime:&hasTime];
+        if (date) {
+            if (hasTime) {
+                [text appendFormat:@", para el %@", [[ClaudeMemory shared] spokenDate:date]];
+            } else {
+                NSDateFormatter *f = [[NSDateFormatter alloc] init];
+                f.locale = [NSLocale localeWithLocaleIdentifier:@"es_CL"];
+                f.dateFormat = @"EEEE d 'de' MMMM";
+                [text appendFormat:@", para el %@", [f stringFromDate:date]];
+            }
+        }
+    }
+    self.autoMemoryId = [[ClaudeMemory shared] addText:text];
+    self.autoMemoryAt = [NSDate date];
+    [self log:@"recordatorio guardado también en la memoria"];
+    return [result stringByAppendingString:@" También quedó guardado en la memoria personal (no hace falta usar guardar_memoria)."];
+}
+
 - (void)memoryTool:(NSString *)name input:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
     ClaudeMemory *memory = [ClaudeMemory shared];
     if ([name isEqualToString:@"guardar_memoria"]) {
         NSString *text = [self stringFrom:input key:@"texto"];
         if (text.length == 0) { done(@"Falta qué recordar.", YES); return; }
+        self.lastMemorySaveAt = [NSDate date];
+        // Si la app ya guardó sola el recordatorio de esta pregunta, se cambia por lo que escribió la
+        // IA (que suele traer más detalle) para no tenerlo dos veces.
+        if (self.autoMemoryId && self.autoMemoryAt && -[self.autoMemoryAt timeIntervalSinceNow] < 90) {
+            [memory removeId:self.autoMemoryId];
+            [self log:@"la memoria del recordatorio se reemplazó por la que guardó la IA"];
+        }
+        self.autoMemoryId = nil;
         NSString *identifier = [memory addText:text];
         done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@", identifier, text], NO);
         return;
