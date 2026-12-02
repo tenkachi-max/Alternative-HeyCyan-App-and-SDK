@@ -23,18 +23,18 @@ struct DevicesView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 22) {
                     if expiry.shouldWarn { ExpiryBanner() }
-                    hero
+                    hero.riseIn()
                     if !glasses.connected, let seen = lastSeen.place { lastSeenCard(seen) }
                     if !assistant.status.isEmpty { statusCapsule }
-                    quickActions
-                    capture
-                    recentMedia
+                    quickActions.riseIn(delay: 0.08)
+                    capture.riseIn(delay: 0.16)
+                    recentMedia.riseIn(delay: 0.24)
                     Spacer(minLength: 90)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
             }
-            .background(Theme.background.ignoresSafeArea())
+            .background(AmbientBackground())
             .navigationTitle("Dispositivos")
             .navigationBarTitleDisplayMode(.large)
         }
@@ -57,11 +57,20 @@ struct DevicesView: View {
     private var hero: some View {
         VStack(spacing: 16) {
             ZStack {
+                // Luz que respira detrás de los lentes: arcoíris si están conectados.
                 Circle()
-                    .fill(glasses.connected ? Theme.accent.opacity(0.22) : Color.white.opacity(0.05))
+                    .fill(Color.white.opacity(0.05))
                     .frame(width: 210, height: 210)
                     .blur(radius: 40)
                     .scaleEffect(glow ? 1.08 : 0.92)
+                    .opacity(glasses.connected ? 0 : 1)
+                LivingGradient()
+                    .clipShape(Circle())
+                    .frame(width: 190, height: 190)
+                    .blur(radius: 45)
+                    .scaleEffect(glow ? 1.1 : 0.9)
+                    .opacity(glasses.connected ? 0.45 : 0)
+                    .animation(.easeInOut(duration: 0.8), value: glasses.connected)
                 Image(systemName: "eyeglasses")
                     .font(.system(size: 120, weight: .thin))
                     .foregroundColor(glasses.connected ? .white : Color.white.opacity(0.45))
@@ -254,7 +263,11 @@ struct ActionTile: View {
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
-                    Circle().fill(gradient ? AnyShapeStyleBox.gradient : AnyShapeStyleBox.plain).frame(width: 42, height: 42)
+                    if gradient {
+                        LivingCircle(size: 42)
+                    } else {
+                        Circle().fill(Theme.cardHigh).frame(width: 42, height: 42)
+                    }
                     Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundColor(.white)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -263,7 +276,7 @@ struct ActionTile: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(padding: 14)
+            .card(padding: 14, interactive: true)
         }
         .buttonStyle(ScaleButtonStyle())
     }
@@ -300,8 +313,8 @@ struct CaptureButton: View {
                 Text(title).font(.system(size: 13, weight: .medium)).foregroundColor(.white)
             }
             .frame(maxWidth: .infinity, minHeight: 78)
-            .card(padding: 8)
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(active ? Color.red.opacity(0.7) : .clear, lineWidth: 2))
+            .card(padding: 8, interactive: true)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(active ? Color.red.opacity(0.7) : .clear, lineWidth: 2))
         }
         .buttonStyle(ScaleButtonStyle())
     }

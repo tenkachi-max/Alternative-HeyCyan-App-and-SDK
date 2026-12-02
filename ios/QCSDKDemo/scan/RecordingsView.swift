@@ -126,7 +126,7 @@ struct RecordingDetailView: View {
                 Text("La grabación ya no existe.").foregroundColor(Theme.textSecondary).padding()
             }
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(AmbientBackground())
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { player?.stop(); playing = false }
     }

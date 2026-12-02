@@ -303,7 +303,7 @@ struct TranslateView: View {
             HStack {
                 Button { translator.stop(); presentationMode.wrappedValue.dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 16, weight: .semibold))
-                        .frame(width: 40, height: 40).background(Theme.card).clipShape(Circle())
+                        .glassCircle()
                 }
                 Spacer()
                 Text("Traducción en vivo").font(.system(size: 17, weight: .semibold))
@@ -352,7 +352,7 @@ struct TranslateView: View {
             }
         }
         .padding(16)
-        .background(Theme.background.ignoresSafeArea())
+        .background(AmbientBackground())
         .preferredColorScheme(.dark)
         .accentColor(Theme.accent)
         .onDisappear { translator.stop() }

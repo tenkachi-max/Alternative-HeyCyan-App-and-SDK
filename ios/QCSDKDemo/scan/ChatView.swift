@@ -24,7 +24,7 @@ struct ChatView: View {
             messages
             inputBar
         }
-        .background(Theme.background.ignoresSafeArea())
+        .background(AmbientBackground())
         .sheet(isPresented: $showPicker) {
             PhotoPicker { image in withAnimation(.spring()) { attachedImage = image } }
         }
@@ -49,7 +49,7 @@ struct ChatView: View {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { router.tab = .devices }
             } label: {
                 Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
-                    .frame(width: 40, height: 40).background(Theme.card).clipShape(Circle())
+                    .glassCircle()
             }
             Spacer()
             HStack(spacing: 8) {
@@ -59,7 +59,7 @@ struct ChatView: View {
             Spacer()
             Button { confirmClear = true } label: {
                 Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .semibold))
-                    .frame(width: 40, height: 40).background(Theme.card).clipShape(Circle())
+                    .glassCircle()
             }
         }
         .foregroundColor(.white)
@@ -156,7 +156,7 @@ struct ChatView: View {
                     Button { router.showTranslator = true } label: { Label("Traducción en vivo", systemImage: "character.bubble") }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 19, weight: .semibold))
-                        .frame(width: 42, height: 42).background(Theme.card).clipShape(Circle())
+                        .glassCircle(size: 42)
                 }
                 HStack {
                     TextField("Pregunta lo que quieras", text: $text)
@@ -165,8 +165,7 @@ struct ChatView: View {
                         .onSubmit { send(text) }
                 }
                 .padding(.horizontal, 16).frame(height: 44)
-                .background(Theme.card).clipShape(Capsule())
-                .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+                .lentesGlass(Capsule(), base: Theme.card.opacity(0.5))
 
                 if text.trimmingCharacters(in: .whitespaces).isEmpty && attachedImage == nil {
                     Button {
@@ -175,14 +174,23 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: assistant.busy ? "stop.fill" : "mic.fill").font(.system(size: 18, weight: .semibold))
                             .frame(width: 44, height: 44)
-                            .background(assistant.busy ? AnyShapeStyleBox.plain : AnyShapeStyleBox.gradient)
-                            .clipShape(Circle())
+                            .background(
+                                // Micrófono: arcoíris que respira; mientras trabaja, botón de detener de vidrio.
+                                ZStack {
+                                    if assistant.busy {
+                                        Circle().fill(Color.clear).lentesGlass(Circle(), interactive: true)
+                                    } else {
+                                        LivingCircle(size: 44)
+                                    }
+                                }
+                            )
                     }
                     .transition(.scale.combined(with: .opacity))
                 } else {
                     Button { send(text) } label: {
                         Image(systemName: "arrow.up").font(.system(size: 18, weight: .bold))
-                            .frame(width: 44, height: 44).background(Theme.accent).clipShape(Circle())
+                            .frame(width: 44, height: 44)
+                            .lentesGlass(Circle(), interactive: true, tint: Theme.accent.opacity(0.85))
                     }
                     .transition(.scale.combined(with: .opacity))
                 }
@@ -193,7 +201,10 @@ struct ChatView: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: text.isEmpty)
         }
         .padding(.top, 6)
-        .background(Theme.background.opacity(0.96))
+        .background(
+            LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+        )
     }
 
     private func send(_ value: String) {

@@ -86,7 +86,7 @@ struct GalleryView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: filter)
                 .animation(.spring(response: 0.4, dampingFraction: 0.85), value: gallery.items)
             }
-            .background(Theme.background.ignoresSafeArea())
+            .background(AmbientBackground())
             .navigationTitle("Galería")
         }
         .navigationViewStyle(.stack)
@@ -325,7 +325,7 @@ struct MediaDetailView: View {
                 Spacer()
             }
             .padding(20)
-            .background(Theme.background.ignoresSafeArea())
+            .background(AmbientBackground())
             .navigationTitle("Preguntar a la IA")
             .navigationBarTitleDisplayMode(.inline)
         }

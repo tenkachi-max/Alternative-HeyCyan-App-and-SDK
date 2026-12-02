@@ -21,19 +21,24 @@ enum Theme {
         startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
+/// Tarjeta de vidrio (Liquid Glass en iOS 26; antes, material translúcido sobre gris oscuro).
 struct CardModifier: ViewModifier {
     var padding: CGFloat = 16
+    var interactive = false
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         content
             .padding(padding)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            .clipShape(shape)
+            .contentShape(shape)
+            .lentesGlass(shape, interactive: interactive, base: Theme.card.opacity(0.55))
     }
 }
 
 extension View {
-    func card(padding: CGFloat = 16) -> some View { modifier(CardModifier(padding: padding)) }
+    func card(padding: CGFloat = 16, interactive: Bool = false) -> some View {
+        modifier(CardModifier(padding: padding, interactive: interactive))
+    }
 
     /// Estilo común de las pantallas que se abren encima (hojas): una sola columna a lo ancho (en
     /// los iPhone grandes se veía una columna angosta con bordes grises), fondo oscuro y el celeste
@@ -52,9 +57,11 @@ struct PillButtonStyle: ButtonStyle {
             .font(.system(size: 17, weight: .semibold))
             .foregroundColor(.white)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background(filled ? AnyView(Theme.accent) : AnyView(Theme.cardHigh))
-            .clipShape(Capsule())
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(Capsule())
+            .lentesGlass(Capsule(), interactive: true, tint: filled ? Theme.accent.opacity(0.85) : nil, base: Theme.cardHigh.opacity(0.6))
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 

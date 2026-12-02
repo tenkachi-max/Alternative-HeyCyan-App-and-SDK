@@ -120,6 +120,7 @@ struct RootView: View {
             .scaleEffect(selected ? 1 : 0.985)
             .allowsHitTesting(selected)
             .accessibilityHidden(!selected)
+            .environment(\.lentesAnimationsActive, selected)
     }
 
     private var floatingTabBar: some View {
@@ -133,9 +134,10 @@ struct RootView: View {
                     VStack(spacing: 3) {
                         ZStack {
                             if tab == .assistant {
-                                Image(systemName: tab.icon)
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(Theme.aiGradient)
+                                // Ícono de la IA con el arcoíris vivo.
+                                LivingGradient(breathing: true)
+                                    .frame(width: 30, height: 30)
+                                    .mask(Image(systemName: tab.icon).font(.system(size: 20, weight: .semibold)))
                             } else {
                                 Image(systemName: selected ? tab.iconSelected : tab.icon)
                                     .font(.system(size: 19, weight: .semibold))
@@ -152,7 +154,8 @@ struct RootView: View {
                     .background(
                         ZStack {
                             if selected {
-                                Capsule().fill(Color.white.opacity(0.10))
+                                Capsule().fill(Color.white.opacity(0.13))
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
                                     .matchedGeometryEffect(id: "tabHighlight", in: tabNamespace)
                             }
                         }
@@ -162,9 +165,7 @@ struct RootView: View {
             }
         }
         .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 6)
+        .lentesGlass(Capsule(), interactive: true, shadow: true)
     }
 }
 
@@ -211,9 +212,8 @@ struct AIOrb: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(AngularGradient(colors: [Color(red: 0.31, green: 0.45, blue: 1.0), Color(red: 0.62, green: 0.35, blue: 0.98),
-                                               Color(red: 0.10, green: 0.76, blue: 0.96), Color(red: 0.31, green: 0.45, blue: 1.0)],
-                                      center: .center))
+                .fill(AngularGradient(colors: Theme.rainbow, center: .center))
+                .hueRotation(.degrees(breathe ? 25 : -25))
                 .rotationEffect(.degrees(rotate ? 360 : 0))
                 .blur(radius: active ? 6 : 2)
                 .scaleEffect(breathe ? 1.08 : 0.94)

@@ -332,7 +332,7 @@ struct ImportSheet: View {
                 .padding(20)
                 .animation(.spring(response: 0.45, dampingFraction: 0.85), value: importer.phase)
             }
-            .background(Theme.background.ignoresSafeArea())
+            .background(AmbientBackground())
             .navigationTitle(onlyLatestForHD ? "Foto HD" : "Importar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

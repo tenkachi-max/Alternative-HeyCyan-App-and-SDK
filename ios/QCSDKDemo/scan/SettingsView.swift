@@ -168,6 +168,7 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .lentesListBackground()
             .navigationTitle("Ajustes")
             .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 80) }
         }
@@ -240,7 +241,7 @@ struct ApiKeySheet: View {
                 Spacer()
             }
             .padding(20)
-            .background(Theme.background.ignoresSafeArea())
+            .background(AmbientBackground())
             .navigationTitle("Clave de API")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { presentationMode.wrappedValue.dismiss() } } }
