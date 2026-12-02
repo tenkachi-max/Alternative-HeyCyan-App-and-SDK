@@ -24,7 +24,7 @@ final class ExpiryReminder: ObservableObject {
     var shouldWarn: Bool { (remaining ?? .infinity) < 2 * 24 * 3600 }
 
     var remainingText: String {
-        guard let r = remaining else { return "Fecha desconocida" }
+        guard let r = remaining else { return fromProfile ? "Fecha desconocida" : "No vence (TestFlight)" }
         if r <= 0 { return "Vencida" }
         let days = Int(r / 86400), hours = Int(r.truncatingRemainder(dividingBy: 86400) / 3600)
         if days >= 1 { return "Quedan \(days) \(days == 1 ? "día" : "días") y \(hours) h" }
@@ -45,11 +45,11 @@ final class ExpiryReminder: ObservableObject {
             installed = profile.created
             fromProfile = true
         } else {
-            // Sin perfil (no debería pasar con Sideloadly): estimar 7 días desde la instalación.
+            // Sin perfil = instalada desde TestFlight (Apple firma la app y no deja perfil). No
+            // vence en 7 días: antes se estimaba igual y salía "Vencida" sin motivo.
             let attrs = try? FileManager.default.attributesOfItem(atPath: Bundle.main.bundlePath)
-            let date = (attrs?[.creationDate] as? Date) ?? Date()
-            installed = date
-            expiration = date.addingTimeInterval(7 * 24 * 3600)
+            installed = attrs?[.creationDate] as? Date
+            expiration = nil
             fromProfile = false
         }
         scheduleNotifications()

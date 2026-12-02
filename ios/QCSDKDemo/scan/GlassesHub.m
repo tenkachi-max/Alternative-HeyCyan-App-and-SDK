@@ -92,6 +92,9 @@ NSString * const GlassesHubNewRecordingNotification = @"GlassesHubNewRecordingNo
         for (NSString *n in @[@"QCDataUpdateReportNotification", @"OdmNotify_D2P"]) {
             [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sdkNotification:) name:n object:nil];
         }
+        // Al volver a la app, leer la batería (si no, no se veía hasta usar alguna función).
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appBecameActive)
+                                                     name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -518,10 +521,38 @@ NSString * const GlassesHubNewRecordingNotification = @"GlassesHubNewRecordingNo
 - (void)refreshBattery {
     if (self.state != QCStateConnected) return;
     [QCSDKCmdCreator getDeviceBattery:^(NSInteger battery, BOOL charging) {
-        self.battery = battery;
-        self.charging = charging;
-        [self notify];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (battery < 0 || battery > 100) return;
+            self.battery = battery;
+            self.charging = charging;
+            [self notify];
+        });
     } fail:^{}];
+}
+
+/// Pide la batería hasta que llegue: al abrir la app la primera lectura (1 s después de conectar)
+/// a veces no responde y la batería no aparecía hasta que los lentes mandaban su reporte solos,
+/// lo que pasa después de usar alguna función. Reintenta a los 2, 4, 8, 15 y 30 s.
+- (void)ensureBatteryAttempt:(NSInteger)attempt {
+    if (self.state != QCStateConnected || self.battery >= 0) return;
+    NSArray<NSNumber *> *delays = @[@2, @4, @8, @15, @30];
+    if (attempt > 0) [self addLog:[NSString stringWithFormat:@"Batería: reintento %ld", (long)attempt]];
+    [self refreshBattery];
+    if (attempt < (NSInteger)delays.count) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[attempt].doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self ensureBatteryAttempt:attempt + 1];
+        });
+    } else if (self.battery < 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.state == QCStateConnected && self.battery < 0) [self addLog:@"Batería: los lentes no respondieron"];
+        });
+    }
+}
+
+- (void)appBecameActive {
+    if (self.state != QCStateConnected) return;
+    if (self.battery < 0) [self ensureBatteryAttempt:0];
+    else [self refreshBattery];
 }
 
 + (NSInteger)aiPhotoQuality {
@@ -816,7 +847,7 @@ NSString * const GlassesHubNewRecordingNotification = @"GlassesHubNewRecordingNo
         // Pequeña espera para que el SDK termine de preparar la conexión.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [QCSDKCmdCreator setupDeviceDateTime:^(BOOL ok, NSError *err) {}];
-            [self refreshBattery];
+            [self ensureBatteryAttempt:0];
         });
     }
 }

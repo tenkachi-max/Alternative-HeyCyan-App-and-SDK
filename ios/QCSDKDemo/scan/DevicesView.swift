@@ -25,7 +25,6 @@ struct DevicesView: View {
                     if expiry.shouldWarn { ExpiryBanner() }
                     hero.riseIn()
                     if !glasses.connected, let seen = lastSeen.place { lastSeenCard(seen) }
-                    if !assistant.status.isEmpty { statusCapsule }
                     quickActions.riseIn(delay: 0.08)
                     capture.riseIn(delay: 0.16)
                     recentMedia.riseIn(delay: 0.24)
@@ -83,7 +82,7 @@ struct DevicesView: View {
                 Text(glasses.name).font(.system(size: 24, weight: .bold))
                 HStack(spacing: 8) {
                     if glasses.connected { PulsingDot(color: .green) }
-                    Text(glasses.statusText).foregroundColor(Theme.textSecondary).font(.system(size: 15))
+                    Text(glasses.connectionText).foregroundColor(Theme.textSecondary).font(.system(size: 15))
                     if glasses.battery >= 0 { BatteryPill(level: glasses.battery, charging: glasses.charging) }
                 }
             }
@@ -139,20 +138,12 @@ struct DevicesView: View {
         }
     }
 
-    private var statusCapsule: some View {
-        HStack(spacing: 12) {
-            AIOrb(active: assistant.busy, size: 34)
-            Text(assistant.status).font(.system(size: 15, weight: .medium)).lineLimit(2)
-            Spacer()
-            if assistant.busy {
-                Button { ClaudeBridge.shared().stop() } label: {
-                    Image(systemName: "stop.fill").padding(10).background(Theme.cardHigh).clipShape(Circle())
-                }
-            }
-        }
-        .card(padding: 12)
-        .transition(.move(edge: .top).combined(with: .opacity))
-        .animation(.spring(), value: assistant.status)
+    /// Estado de la IA en una línea corta para el botón "Preguntar" (sin los detalles entre paréntesis).
+    private var shortStatus: String {
+        var text = assistant.status.components(separatedBy: "\n").first ?? ""
+        if let paren = text.range(of: " (") { text = String(text[..<paren.lowerBound]) }
+        text = text.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? "Trabajando…" : text
     }
 
     // MARK: Accesos rápidos
@@ -161,8 +152,12 @@ struct DevicesView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Asistente")
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ActionTile(icon: "mic.fill", title: "Preguntar", subtitle: "Solo con la voz", gradient: true) {
-                    ClaudeBridge.shared().askByVoice()
+                // Mientras la IA trabaja, este mismo botón muestra qué está haciendo y sirve para
+                // detenerla (antes aparecía un rectángulo de estado que movía toda la pantalla).
+                ActionTile(icon: assistant.busy ? "stop.fill" : "mic.fill",
+                           title: assistant.busy ? "Detener" : "Preguntar",
+                           subtitle: assistant.busy ? shortStatus : "Solo con la voz", gradient: true) {
+                    if assistant.busy { ClaudeBridge.shared().stop() } else { ClaudeBridge.shared().askByVoice() }
                 }
                 ActionTile(icon: "camera.viewfinder", title: "Mirar y preguntar", subtitle: "Foto rápida", gradient: true) {
                     guard glasses.connected else { showScan = true; return }
@@ -272,11 +267,17 @@ struct ActionTile: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 16, weight: .semibold)).foregroundColor(.white)
+                        .lineLimit(1)
                     Text(subtitle).font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                        .id(subtitle)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card(padding: 14, interactive: true)
+            .animation(.easeInOut(duration: 0.25), value: subtitle)
+            .animation(.easeInOut(duration: 0.25), value: title)
         }
         .buttonStyle(ScaleButtonStyle())
     }

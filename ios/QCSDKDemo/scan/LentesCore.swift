@@ -101,6 +101,16 @@ final class GlassesModel: ObservableObject {
     var hub: GlassesHub { GlassesHub.shared() }
     var connected: Bool { state == .connected }
 
+    /// Estado sin la batería (en Inicio la batería va en su propia etiqueta).
+    var connectionText: String {
+        switch state {
+        case .connected: return "Conectados"
+        case .connecting: return "Conectando…"
+        case .unbind: return "Sin lentes vinculados"
+        default: return "Desconectados"
+        }
+    }
+
     var statusText: String {
         switch state {
         case .connected:
