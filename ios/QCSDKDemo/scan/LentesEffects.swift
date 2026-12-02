@@ -221,3 +221,37 @@ struct RiseIn: ViewModifier {
             }
     }
 }
+
+// MARK: - Lupa de la barra de pestañas
+
+/// Burbuja de cristal que sigue el dedo sobre la barra de pestañas. En iOS 26 es vidrio "claro"
+/// de Apple (deja ver los íconos de abajo con el borde que refracta); antes, una burbuja con
+/// reflejos dibujados.
+struct TabLens: View {
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Capsule()
+                .fill(Color.white.opacity(0.04))
+                .glassEffect(Glass.clear, in: Capsule())
+                .overlay(highlight)
+        } else {
+            fallback
+        }
+        #else
+        fallback
+        #endif
+    }
+
+    private var highlight: some View {
+        Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08), Color.white.opacity(0.25)],
+                                        startPoint: .top, endPoint: .bottom), lineWidth: 1.2)
+    }
+
+    private var fallback: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+            .overlay(highlight)
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+}

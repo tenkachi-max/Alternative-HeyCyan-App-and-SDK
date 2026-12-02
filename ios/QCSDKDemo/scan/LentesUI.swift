@@ -70,7 +70,10 @@ struct RootView: View {
     @StateObject private var assistant = AssistantModel.shared
     @StateObject private var gallery = GalleryStore.shared
     @StateObject private var expiry = ExpiryReminder.shared
-    @Namespace private var tabNamespace
+    @State private var barWidth: CGFloat = 0
+    /// Posición del dedo sobre la barra (nil = no se está tocando).
+    @State private var dragX: CGFloat?
+    @State private var hoverTab: AppTab?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -123,49 +126,131 @@ struct RootView: View {
             .environment(\.lentesAnimationsActive, selected)
     }
 
+    // MARK: Barra de pestañas con lupa de cristal
+    //
+    // Como la barra de iOS 26: al tocarla aparece una burbuja de cristal más grande que sigue el
+    // dedo, los íconos que quedan debajo se agrandan, vibra suave al pasar de una pestaña a otra
+    // y al soltar se elige la pestaña que quedó bajo el dedo.
+
+    private let barPadding: CGFloat = 6
+    private let tabSpacing: CGFloat = 4
+
+    private var tabWidth: CGFloat {
+        let n = CGFloat(AppTab.allCases.count)
+        return max(0, (barWidth - barPadding * 2 - tabSpacing * (n - 1)) / n)
+    }
+
+    private func tabCenter(_ tab: AppTab) -> CGFloat {
+        let i = CGFloat(AppTab.allCases.firstIndex(of: tab) ?? 0)
+        return barPadding + i * (tabWidth + tabSpacing) + tabWidth / 2
+    }
+
+    private func clampedX(_ x: CGFloat) -> CGFloat {
+        min(max(x, barPadding + tabWidth / 2), max(barPadding + tabWidth / 2, barWidth - barPadding - tabWidth / 2))
+    }
+
+    private func tab(at x: CGFloat) -> AppTab {
+        let cases = AppTab.allCases
+        guard tabWidth > 0 else { return router.tab }
+        let i = Int(((x - barPadding) / (tabWidth + tabSpacing)).rounded(.down))
+        return cases[min(max(i, 0), cases.count - 1)]
+    }
+
+    /// Cuánto se agranda cada pestaña: la que está bajo el dedo, más; las vecinas, un poco.
+    private func magnification(_ tab: AppTab) -> CGFloat {
+        guard let x = dragX, tabWidth > 0 else { return router.tab == tab ? 1.06 : 1 }
+        let d = abs(tabCenter(tab) - clampedX(x)) / (tabWidth + tabSpacing)
+        return 1 + 0.26 * max(0, 1 - d)
+    }
+
+    private func selectTab(_ tab: AppTab) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+            dragX = nil
+            hoverTab = nil
+            router.tab = tab
+        }
+    }
+
     private var floatingTabBar: some View {
-        HStack(spacing: 4) {
+        let dragging = dragX != nil
+        let lensX = dragX.map(clampedX) ?? tabCenter(router.tab)
+        return HStack(spacing: tabSpacing) {
             ForEach(AppTab.allCases) { tab in
-                let selected = router.tab == tab
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { router.tab = tab }
-                } label: {
-                    VStack(spacing: 3) {
-                        ZStack {
-                            if tab == .assistant {
-                                // Ícono de la IA con el arcoíris vivo.
-                                LivingGradient(breathing: true)
-                                    .frame(width: 30, height: 30)
-                                    .mask(Image(systemName: tab.icon).font(.system(size: 20, weight: .semibold)))
-                            } else {
-                                Image(systemName: selected ? tab.iconSelected : tab.icon)
-                                    .font(.system(size: 19, weight: .semibold))
-                            }
-                        }
-                        .frame(height: 24)
-                        .scaleEffect(selected ? 1.08 : 1)
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    }
-                    .foregroundColor(selected ? .white : Theme.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        ZStack {
-                            if selected {
-                                Capsule().fill(Color.white.opacity(0.13))
-                                    .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
-                                    .matchedGeometryEffect(id: "tabHighlight", in: tabNamespace)
-                            }
-                        }
-                    )
-                }
-                .buttonStyle(.plain)
+                tabLabel(tab, lit: dragging ? hoverTab == tab : router.tab == tab)
+                    .scaleEffect(magnification(tab))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(router.tab == tab ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { selectTab(tab) }
             }
         }
-        .padding(6)
-        .lentesGlass(Capsule(), interactive: true, shadow: true)
+        .padding(barPadding)
+        .background(
+            // Burbuja de la pestaña elegida (bajo los íconos). Mientras se arrastra, sigue al dedo.
+            GeometryReader { g in
+                Capsule()
+                    .fill(Color.white.opacity(dragging ? 0.10 : 0.13))
+                    .overlay(Capsule().stroke(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.06)],
+                                                             startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                    .frame(width: tabWidth, height: max(0, g.size.height - barPadding * 2))
+                    .position(x: lensX, y: g.size.height / 2)
+                    .opacity(barWidth > 0 ? 1 : 0)
+                    .onAppear { barWidth = g.size.width }
+                    .onChange(of: g.size.width) { barWidth = $0 }
+            }
+        )
+        .lentesGlass(Capsule(), shadow: true)
+        .overlay(
+            // La lupa de cristal: más grande que la barra, encima de los íconos.
+            GeometryReader { g in
+                if dragging {
+                    TabLens()
+                        .frame(width: tabWidth * 1.18, height: g.size.height + 10)
+                        .position(x: lensX, y: g.size.height / 2)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                }
+            }
+            .allowsHitTesting(false)
+        )
+        .contentShape(Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let x = value.location.x
+                    let over = tab(at: x)
+                    if hoverTab != over {
+                        if hoverTab != nil { UISelectionFeedbackGenerator().selectionChanged() }
+                        hoverTab = over
+                    }
+                    withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.78)) { dragX = x }
+                }
+                .onEnded { value in selectTab(tab(at: value.location.x)) }
+        )
+    }
+
+    private func tabLabel(_ tab: AppTab, lit: Bool) -> some View {
+        VStack(spacing: 3) {
+            ZStack {
+                if tab == .assistant {
+                    // Ícono de la IA con el arcoíris vivo.
+                    LivingGradient(breathing: true)
+                        .frame(width: 30, height: 30)
+                        .mask(Image(systemName: tab.icon).font(.system(size: 20, weight: .semibold)))
+                } else {
+                    Image(systemName: lit ? tab.iconSelected : tab.icon)
+                        .font(.system(size: 19, weight: .semibold))
+                }
+            }
+            .frame(height: 24)
+            Text(tab.title)
+                .font(.system(size: 11, weight: lit ? .semibold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundColor(lit ? .white : Theme.textSecondary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
