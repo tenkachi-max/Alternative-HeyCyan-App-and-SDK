@@ -188,6 +188,8 @@ están en Objective-C.
   la foto normal no alcanza; corre `WiFiImporter` sin pantalla, espera internet y la foto va a la IA
   **dentro del `tool_result`** (bloque image + texto; `ClaudeTools.pendingToolImage`). Límite de la
   herramienta: 100 s (las demás 25 s). Con la app en segundo plano puede no conectarse al Wi-Fi.
+  **Confirmado por el usuario (2026-12-02):** funcionan `foto_hd` por voz, la descarga automática
+  de grabaciones y la batería al abrir la app (con los reintentos de `ensureBatteryAttempt:`).
 - Batería: los lentes mandan "reporte tipo 5" (`value`, `charging`) cada cierto rato; ahora se usa
   para mostrar la batería (antes solo se leía al conectar y, si fallaba, la app no la mostraba).
 - **Conflictos foto ↔ Wi-Fi (2026-12-01, primer uso en TestFlight):** apretar Foto HD mientras
