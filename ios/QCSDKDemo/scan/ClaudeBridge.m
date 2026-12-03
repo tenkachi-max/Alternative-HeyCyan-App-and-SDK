@@ -28,14 +28,15 @@ static NSString * const kStreamingKey      = @"ClaudeBridgeStreaming";
 static NSString * const kMicSourceKey      = @"ClaudeBridgeMicSource";
 static NSString * const kBeepCueKey        = @"ClaudeBridgeBeepCue";
 static NSString * const kServerASRKey      = @"ClaudeBridgeServerRecognition";
+static NSString * const kPauseLevelKey     = @"ClaudeBridgePauseLevel";
 static NSString * const kDefaultModel      = @"claude-sonnet-5-5";
 static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/messages";
 
 static const NSTimeInterval kNoSpeechTimeout  = 6.0;   // primera pregunta: si no dices nada
 static const NSTimeInterval kFollowUpTimeout  = 4.5;   // seguir conversando: espera más corta
-static const NSTimeInterval kSilenceAfterTalk = 1.6;   // pausa que cierra la pregunta (frases cortas)
-static const NSTimeInterval kSilenceAfterLong = 1.2;   // pausa que cierra la pregunta (4 palabras o más)
-static const NSTimeInterval kMaxListen        = 20.0;  // tope de grabación
+static const NSTimeInterval kSilenceAfterTalk = 2.2;   // pausa que cierra la pregunta (frases cortas; ajuste "Normal")
+static const NSTimeInterval kSilenceAfterLong = 1.8;   // pausa que cierra la pregunta (4 palabras o más; ajuste "Normal")
+static const NSTimeInterval kMaxListen        = 30.0;  // tope de grabación
 static const NSUInteger     kMaxHistory       = 12;    // mensajes de texto recordados
 static const NSUInteger     kMaxEntries       = 60;    // capturas guardadas en el historial
 static const NSInteger      kMaxRounds        = 8;     // vueltas de herramientas por pregunta
@@ -119,6 +120,12 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 // El system y las herramientas quedan fijos durante una pregunta (todas sus vueltas): si cambian a
 // mitad (p. ej. la memoria después de guardar_memoria), la API rechaza el razonamiento ya hecho (400).
 @property (nonatomic, copy) NSArray *questionSystem;
+// Detección de voz por el volumen del audio: mientras sigas hablando, la pausa no cierra la pregunta
+// (antes se medía solo desde el último texto entendido y cortaba en las pausas para pensar).
+@property (atomic, assign) double lastVoiceAt;         // CFAbsoluteTime de la última vez que hubo voz
+@property (atomic, assign) double noiseFloor;          // ruido de fondo medido (se adapta)
+@property (nonatomic, assign) NSTimeInterval silenceInterval;  // pausa que se está esperando
+@property (nonatomic, assign) NSUInteger voiceExtensions;      // veces que se alargó la escucha
 @property (nonatomic, copy) NSArray *questionTools;
 @property (nonatomic, strong) NSDate *lastApiCallAt;     // para saber si conviene precalentar
 @property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
@@ -230,6 +237,26 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 + (BOOL)serverRecognition {
     id v = [[NSUserDefaults standardUserDefaults] objectForKey:kServerASRKey];
     return v ? [v boolValue] : YES;
+}
+
++ (NSInteger)pauseLevel {
+    id v = [[NSUserDefaults standardUserDefaults] objectForKey:kPauseLevelKey];
+    return v ? MAX(0, MIN(2, [v integerValue])) : 1;
+}
+
++ (void)setPauseLevel:(NSInteger)level {
+    [[NSUserDefaults standardUserDefaults] setInteger:MAX(0, MIN(2, level)) forKey:kPauseLevelKey];
+}
+
+/// Pausa que da por terminada la pregunta, según el ajuste (Corta / Normal / Larga) y lo dicho.
+- (NSTimeInterval)pauseAfterWords:(NSUInteger)words {
+    NSTimeInterval base = words >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
+    NSInteger level = [ClaudeBridge pauseLevel];
+    if (level == 0) base -= 0.6;
+    else if (level == 2) base += 0.8;
+    // El motor nuevo entrega el texto más tarde: un poco más de margen.
+    if (self.usingModern) base += 0.4;
+    return base;
 }
 
 + (void)setServerRecognition:(BOOL)on {
@@ -1117,8 +1144,34 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 /// Entrega un trozo de audio al reconocimiento que corresponda (se llama desde el hilo de audio).
 - (void)feedAudio:(AVAudioPCMBuffer *)buffer request:(SFSpeechAudioBufferRecognitionRequest *)req {
+    [self measureVoice:buffer];
     if (self.usingModern) [self.modernSpeech appendBuffer:buffer];
     else [req appendAudioPCMBuffer:buffer];
+}
+
+/// Mide el volumen de cada trozo de audio (hilo de audio). Si está claramente sobre el ruido de
+/// fondo, anota que todavía estás hablando.
+- (void)measureVoice:(AVAudioPCMBuffer *)buffer {
+    AVAudioFrameCount n = buffer.frameLength;
+    if (n == 0) return;
+    double sum = 0;
+    if (buffer.floatChannelData) {
+        const float *d = buffer.floatChannelData[0];
+        for (AVAudioFrameCount i = 0; i < n; i++) sum += (double)d[i] * d[i];
+    } else if (buffer.int16ChannelData) {
+        const int16_t *d = buffer.int16ChannelData[0];
+        for (AVAudioFrameCount i = 0; i < n; i++) { double v = d[i] / 32768.0; sum += v * v; }
+    } else {
+        return;
+    }
+    double rms = sqrt(sum / n);
+    double nf = self.noiseFloor;
+    if (nf <= 0) nf = rms;
+    else if (rms < nf) nf = nf * 0.7 + rms * 0.3;       // baja rápido en los silencios
+    else nf += (rms - nf) * 0.002;                          // sube lento (ruido de la calle)
+    nf = MAX(nf, 0.0005);
+    self.noiseFloor = nf;
+    if (rms > MAX(nf * 2.5, 0.004)) self.lastVoiceAt = CFAbsoluteTimeGetCurrent();
 }
 
 /// Reconocimiento con el motor nuevo. Si no funciona (idioma sin descargar, iPhone sin soporte),
@@ -1133,7 +1186,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         for (NSString *w in [text componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]) {
             if (w.length > 0) words++;
         }
-        self.lastSilence = words >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
+        self.lastSilence = [self pauseAfterWords:words];
         [self restartSilenceTimer:self.lastSilence];
     } onError:^(NSString *reason) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -1173,6 +1226,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)runRecognition:(SFSpeechAudioBufferRecognitionRequest *)req followUp:(BOOL)followUp {
     self.listening = YES;
     self.listenStartedAt = [NSDate date];
+    self.lastVoiceAt = 0;
+    self.noiseFloor = 0;
+    self.voiceExtensions = 0;
     [self prewarmForImage:(self.pendingImage != nil || self.expectingImage)];
     [self setStatus:followUp ? @"¿Algo más? Te escucho…" : @"Escuchando…"];
 
@@ -1182,7 +1238,9 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     __weak typeof(self) weakSelf = self;
     [self restartSilenceTimer:followUp ? kFollowUpTimeout : kNoSpeechTimeout];
     self.maxTimer = [NSTimer scheduledTimerWithTimeInterval:kMaxListen repeats:NO block:^(NSTimer *t) {
-        [weakSelf finishListening];
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self.listening) [self log:[NSString stringWithFormat:@"Escucha cerrada por el tope de %.0f s", kMaxListen]];
+        [self finishListening];
     }];
 }
 
@@ -1197,7 +1255,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                 self.transcript = result.bestTranscription.formattedString ?: @"";
                 self.lastRecognition = result;
                 // Con una frase ya larga, una pausa más corta basta para dar por terminada la pregunta.
-                self.lastSilence = result.bestTranscription.segments.count >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
+                self.lastSilence = [self pauseAfterWords:result.bestTranscription.segments.count];
                 [self restartSilenceTimer:self.lastSilence];
                 if (result.isFinal) { [self finishListening]; return; }
             }
@@ -1215,11 +1273,37 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (void)restartSilenceTimer:(NSTimeInterval)interval {
+    self.silenceInterval = interval;
+    [self scheduleSilenceCheckIn:interval];
+}
+
+- (void)scheduleSilenceCheckIn:(NSTimeInterval)delay {
     [self.silenceTimer invalidate];
     __weak typeof(self) weakSelf = self;
-    self.silenceTimer = [NSTimer scheduledTimerWithTimeInterval:interval repeats:NO block:^(NSTimer *t) {
-        [weakSelf finishListening];
+    self.silenceTimer = [NSTimer scheduledTimerWithTimeInterval:MAX(delay, 0.1) repeats:NO block:^(NSTimer *t) {
+        [weakSelf silenceCheck];
     }];
+}
+
+/// Se cumplió la pausa desde el último texto entendido. Si el audio muestra que sigues hablando
+/// (o que paraste hace menos que esa pausa), se espera más en vez de cortarte.
+- (void)silenceCheck {
+    if (!self.listening) return;
+    NSTimeInterval wanted = self.transcript.length ? self.silenceInterval : MIN(self.silenceInterval, 1.5);
+    double last = self.lastVoiceAt;
+    NSTimeInterval since = last > 0 ? CFAbsoluteTimeGetCurrent() - last : 1e9;
+    if (since < wanted - 0.05) {
+        self.voiceExtensions++;
+        [self scheduleSilenceCheckIn:wanted - since];
+        return;
+    }
+    if (self.transcript.length) {
+        [self log:[NSString stringWithFormat:@"Fin de la escucha: pausa de %.1f s (última voz hace %@%@)",
+                   self.silenceInterval, last > 0 ? [NSString stringWithFormat:@"%.1f s", since] : @"—",
+                   self.voiceExtensions ? [NSString stringWithFormat:@"; se esperó más %lu veces porque seguías hablando",
+                                           (unsigned long)self.voiceExtensions] : @""]];
+    }
+    [self finishListening];
 }
 
 /// Detiene el micrófono sin enviar nada.

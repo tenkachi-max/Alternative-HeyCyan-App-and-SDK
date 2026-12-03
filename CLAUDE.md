@@ -328,8 +328,11 @@ están en Objective-C.
   con un router por tarea) para reutilizar la conexión TLS. Al empezar a escuchar, si pasó más de
   1 min desde la última llamada, `prewarmForImage:` manda un `max_tokens: 0` (mismo modelo, tools,
   system y effort; sin `cache_control` en el mensaje de relleno) que abre la conexión y escribe la
-  caché ("Precalentado en X s" en el registro). La pausa que cierra la pregunta es 1,2 s con 4
-  palabras o más y 1,6 s con menos. Probado: con el precalentado, primer texto de Claude en 0,6 s.
+  caché ("Precalentado en X s" en el registro). La pausa que cierra la pregunta depende del ajuste
+  "Espera antes de responder" (Corta 1,2/1,6 s · Normal 1,8/2,2 s, por defecto · Larga 2,6/3,0 s; +0,4 s con el motor
+  nuevo; la primera cifra con 4 palabras o más). Además `measureVoice:` mide el volumen de cada trozo de audio
+  (ruido de fondo adaptable): si todavía hay voz, `silenceCheck` espera más en vez de cortar (tope 30 s). El
+  registro anota "Fin de la escucha: pausa de … (última voz hace …)". Probado: con el precalentado, primer texto de Claude en 0,6 s.
 - El registro anota por vuelta los tokens y la caché ("Vuelta N: entrada … (caché leída …)") y
   por pregunta los tiempos ("Tiempos: escuchar … · primer texto … · primera frase …").
   El bucle maneja `tool_use` y `pause_turn` (máximo 8 vueltas) y reintenta errores 429, 5xx, 529

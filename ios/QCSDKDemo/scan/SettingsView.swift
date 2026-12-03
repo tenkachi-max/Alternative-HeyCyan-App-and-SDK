@@ -23,6 +23,7 @@ struct SettingsView: View {
     @State private var beepCue = ClaudeBridge.beepCue()
     @State private var serverASR = ClaudeBridge.serverRecognition()
     @State private var modernASR = ClaudeBridge.modernRecognition()
+    @State private var pauseLevel = ClaudeBridge.pauseLevel()
     @State private var modernStatus = ""
     @State private var liveActivity = LiveActivityController.enabled
     @State private var urgentReminders = ClaudeTools.urgentReminders
@@ -90,6 +91,18 @@ struct SettingsView: View {
                     Toggle(isOn: $beepCue) { rowLabel("bell.fill", "Bip para hablar (en vez de \"Te escucho\")") }
                         .tint(Theme.accent)
                         .onChange(of: beepCue) { ClaudeBridge.setBeepCue($0) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        rowLabel("timer", "Espera antes de responder")
+                        Picker("Espera antes de responder", selection: $pauseLevel) {
+                            Text("Corta").tag(0)
+                            Text("Normal").tag(1)
+                            Text("Larga").tag(2)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: pauseLevel) { ClaudeBridge.setPauseLevel($0) }
+                        Text("Cuánto silencio espera la IA para saber que terminaste de hablar. Si te corta, usa Larga.")
+                            .font(.system(size: 13)).foregroundColor(Theme.textSecondary)
+                    }
                     Toggle(isOn: $serverASR) { rowLabel("waveform", "Entender la voz en línea (más preciso)") }
                         .tint(Theme.accent)
                         .onChange(of: serverASR) { ClaudeBridge.setServerRecognition($0) }

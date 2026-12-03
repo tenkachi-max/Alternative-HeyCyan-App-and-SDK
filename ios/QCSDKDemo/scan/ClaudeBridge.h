@@ -115,6 +115,10 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 /// defecto sí; si falla, usa el del iPhone por 5 minutos.
 + (BOOL)serverRecognition;
 + (void)setServerRecognition:(BOOL)on;
+/// Cuánto esperar en silencio para dar por terminada la pregunta: 0 = corta, 1 = normal (por
+/// defecto), 2 = larga.
++ (NSInteger)pauseLevel;
++ (void)setPauseLevel:(NSInteger)level;
 + (BOOL)streamingEnabled;
 + (void)setStreamingEnabled:(BOOL)on;
 /// Escuchar con el micrófono del iPhone: el audio de los lentes queda siempre en alta calidad
