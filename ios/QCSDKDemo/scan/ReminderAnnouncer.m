@@ -1,6 +1,6 @@
 //
 //  ReminderAnnouncer.m
-//  Dice los recordatorios por los lentes a su hora.
+//  Dice por los lentes, a su hora, los avisos de la memoria ("recuérdame a las 9…").
 //
 //  iOS no despierta a la app cuando llega la hora de un recordatorio. Con la app abierta basta un
 //  temporizador. En segundo plano la app se despierta cada vez que los lentes mandan algo por
@@ -12,7 +12,7 @@
 
 #import "ReminderAnnouncer.h"
 #import <UIKit/UIKit.h>
-#import <EventKit/EventKit.h>
+#import "ClaudeMemory.h"
 #import "GlassesHub.h"
 #import "ClaudeBridge.h"
 
@@ -23,12 +23,10 @@ static const NSTimeInterval kAwakeWindow = 12 * 3600; // mantener despierta si f
 static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consulta a los lentes en segundo plano
 
 @interface ReminderAnnouncer ()
-@property (nonatomic, strong) EKEventStore *store;
 @property (nonatomic, strong) NSTimer *dueTimer;
 @property (nonatomic, assign) UIBackgroundTaskIdentifier bgTask;
 @property (nonatomic, assign) BOOL pingPending;
 @property (nonatomic, assign) BOOL retryPending;
-@property (nonatomic, strong) NSDate *lastEventKitRead;
 @property (nonatomic, strong) NSDate *lastCheck;
 @property (nonatomic, assign) BOOL keepingAwake;
 @end
@@ -54,7 +52,6 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
 
 - (instancetype)init {
     if ((self = [super init])) {
-        _store = [[EKEventStore alloc] init];
         _bgTask = UIBackgroundTaskInvalid;
     }
     return self;
@@ -67,7 +64,6 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
     [nc addObserver:self selector:@selector(somethingHappened) name:UIApplicationDidBecomeActiveNotification object:nil];
     [nc addObserver:self selector:@selector(somethingHappened) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(somethingHappened) name:UIApplicationProtectedDataDidBecomeAvailable object:nil];
-    [nc addObserver:self selector:@selector(remindersChanged) name:EKEventStoreChangedNotification object:self.store];
     dispatch_async(dispatch_get_main_queue(), ^{ [self check]; });
 }
 
@@ -114,38 +110,17 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
     });
 }
 
-/// Lee de la app Recordatorios los que tienen hora en las próximas 24 h (también los que creaste a
-/// mano). Solo con permiso y con el iPhone desbloqueado alguna vez; si no, queda lo que ya se sabía.
-- (void)readEventKit {
-    EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:EKEntityTypeReminder];
-    if ((NSInteger)status != 3 /* autorizado / acceso total */) return;
-    if (![UIApplication sharedApplication].isProtectedDataAvailable) return;
-    if (self.lastEventKitRead && [[NSDate date] timeIntervalSinceDate:self.lastEventKitRead] < 60) return;
-    self.lastEventKitRead = [NSDate date];
-    NSDate *from = [NSDate dateWithTimeIntervalSinceNow:-kLateLimit];
-    NSDate *to = [NSDate dateWithTimeIntervalSinceNow:24 * 3600];
-    NSPredicate *p = [self.store predicateForIncompleteRemindersWithDueDateStarting:from ending:to calendars:nil];
-    [self.store fetchRemindersMatchingPredicate:p completion:^(NSArray<EKReminder *> *reminders) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            NSMutableArray *list = [self loadList];
-            BOOL changed = NO;
-            NSCalendar *cal = [NSCalendar currentCalendar];
-            for (EKReminder *r in reminders) {
-                NSDateComponents *c = r.dueDateComponents;
-                if (!c || c.hour == NSDateComponentUndefined || !r.title.length) continue;  // sin hora: no se dice
-                NSDate *due = [cal dateFromComponents:c];
-                if (!due || !r.calendarItemIdentifier) continue;
-                changed |= [self upsertIdentifier:r.calendarItemIdentifier title:r.title notes:r.notes date:due into:list];
-            }
-            if (changed) [self saveList:list];
-            [self check];
-        });
-    }];
-}
-
-- (void)remindersChanged {
-    self.lastEventKitRead = nil;
-    [self readEventKit];
+- (void)removeIdentifier:(NSString *)identifier {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSMutableArray *list = [self loadList];
+        NSIndexSet *gone = [list indexesOfObjectsPassingTest:^BOOL(NSMutableDictionary *d, NSUInteger i, BOOL *stop) {
+            return [d[@"id"] isEqual:identifier];
+        }];
+        if (gone.count == 0) return;
+        [list removeObjectsAtIndexes:gone];
+        [self saveList:list];
+        [self check];
+    });
 }
 
 #pragma mark - Revisar
@@ -159,22 +134,25 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
 - (void)check {
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self check]; }); return; }
     self.lastCheck = [NSDate date];
-    [self readEventKit];
 
     NSMutableArray<NSMutableDictionary *> *list = [self loadList];
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSMutableArray<NSMutableDictionary *> *due = [NSMutableArray array];
     NSMutableArray *keep = [NSMutableArray array];
+    BOOL dirty = NO;
     double next = 0;
     for (NSMutableDictionary *d in list) {
         double t = [d[@"fecha"] doubleValue];
         if (now - t > 24 * 3600) continue;  // limpiar los viejos
         [keep addObject:d];
         if ([d[@"dicho"] boolValue]) continue;
+        // Si borraste el recuerdo (en Ajustes → Memoria), su aviso ya no se dice.
+        NSString *ident = d[@"id"];
+        if ([ident hasPrefix:@"aviso-"] && ![self memoryHas:[ident substringFromIndex:6]]) { d[@"dicho"] = @YES; dirty = YES; continue; }
         if (t <= now + 1 && now - t <= kLateLimit) [due addObject:d];
         else if (t > now && (next == 0 || t < next)) next = t;
     }
-    if (keep.count != list.count) [self saveList:keep];
+    if (dirty || keep.count != list.count) [self saveList:keep];
 
     BOOL on = ReminderAnnouncer.enabled;
     BOOL connected = [GlassesHub shared].state == QCStateConnected;
@@ -188,6 +166,11 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
         self.dueTimer = [NSTimer scheduledTimerWithTimeInterval:wait repeats:NO block:^(NSTimer *timer) { [weakSelf check]; }];
     }
     [self keepAwakeUntil:(on && connected) ? next : 0];
+}
+
+- (BOOL)memoryHas:(NSString *)identifier {
+    for (NSDictionary *item in [ClaudeMemory shared].items) if ([item[@"id"] isEqual:identifier]) return YES;
+    return NO;
 }
 
 - (void)announce:(NSArray<NSMutableDictionary *> *)due list:(NSArray *)list {

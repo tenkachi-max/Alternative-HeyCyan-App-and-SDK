@@ -83,8 +83,8 @@ la IA de HeyCyan. Está escrita en español de Chile.
    `$(LENTES_APP_ID).widget`; mismo valor de antes). TestFlight sobrescribe `LENTES_APP_ID`, nunca
    `PRODUCT_BUNDLE_IDENTIFIER` (si no, la extensión quedaría con el mismo id que la app).
    `QCSDKDemo.entitlements` trae Hotspot, Wi-Fi info y Time Sensitive (Sideloadly los quita).
-   Recordatorios urgentes (`ClaudeTools.urgentReminders`): con hora, la alarma la da la app con una
-   notificación `TimeSensitive` en vez de la alarma de Recordatorios (si no hay permiso, alarma normal).
+   Avisos urgentes (`ClaudeTools.urgentReminders`): los avisos de la memoria con hora usan una
+   notificación `TimeSensitive` de la app.
 
 Los mensajes de commit van en español y describen qué cambia para el usuario.
 
@@ -106,9 +106,9 @@ están en Objective-C.
 | `AutoRecordingImporter.swift` | Baja sola la grabación nueva de los lentes por Wi-Fi (o al abrir la app). |
 | `HDPhotoTool.swift` | Herramienta `foto_hd` de la IA: Foto HD por Wi-Fi sin pantalla, entregada a Claude. |
 | `ClaudeMemory.h/.m` | Memoria personal en `Documents/memoria.json`; los 40 recuerdos más recientes van en un segundo bloque de `system`, después del bloque en caché. Herramientas `guardar_memoria`, `buscar_memoria`, `borrar_memoria`. Pantalla en Ajustes → Asistente → Memoria. |
-| `ReminderAnnouncer.h/.m` | Dice los recordatorios con hora por los lentes ("Recordatorio: …", `-[ClaudeBridge announce:]`, solo si el asistente está libre y los lentes conectados; hasta 15 min tarde). Lista en `NSUserDefaults` (`LentesRecordatoriosPorDecir`): los que crea la IA y los de la app Recordatorios con hora en las próximas 24 h (EventKit). Con la app abierta, temporizador a la hora; en segundo plano iOS no despierta a la app, así que si hay uno en las próximas 12 h pide la batería a los lentes cada ~18 s dentro de una tarea de segundo plano: la respuesta BLE vuelve a despertar a la app (registro: "Recordatorios en voz: …", con cuántos segundos tarde). Ajuste "Decir los recordatorios por los lentes" (por defecto sí). **Falta probar en segundo plano.** |
+| `ReminderAnnouncer.h/.m` | Dice por los lentes, a su hora, los avisos de la memoria ("Recordatorio: …", `-[ClaudeBridge announce:]`, solo si el asistente está libre y los lentes conectados; hasta 15 min tarde). Lista en `NSUserDefaults` (`LentesRecordatoriosPorDecir`, ids `aviso-<id del recuerdo>`); si el recuerdo se borró, no se dice. Con la app abierta, temporizador a la hora; en segundo plano iOS no despierta a la app, así que si hay uno en las próximas 12 h pide la batería a los lentes cada ~18 s dentro de una tarea de segundo plano: la respuesta BLE vuelve a despertar a la app (registro: "Recordatorios en voz: …", con cuántos segundos tarde). Ajuste "Decir los avisos por los lentes" (por defecto sí). **Falta probar en segundo plano.** |
 | `GlassesLocator.h/.m` | "¿Dónde dejé mis lentes?": guarda ubicación y hora al desconectarse los lentes. |
-| `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_recordatorio`, `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
+| `ClaudeTools.h/.m` | Herramientas del iPhone: `crear_evento_calendario`, `buscar_lugares_cercanos`, `abrir_ruta`. En segundo plano: Mapas no se puede abrir (iOS) y se deja una notificación que abre la ruta; con el iPhone bloqueado lo que no se puede guardar queda en `Documents/pendientes.json` y se guarda al desbloquear. Es el delegado de `UNUserNotificationCenter` (`setUp` en `AppDelegate`). Lugares cercanos con la app cerrada requiere permiso de ubicación "Siempre". |
 | `LensSpeechPlayer.h/.m` | Voz optimizada: `AVSpeechSynthesizer.write` → ecualizador → compresor → limitador → AVAudioEngine. Tiene una cola de frases (`beginQueue`/`enqueue`/`finishQueue`) que no reinicia el motor entre frases. Si falla, entrega las frases que no sonaron y ClaudeBridge las dice con la voz normal. |
 | `LiveActivityController.swift` + `ios/LentesWidget/` | Estado en la pantalla bloqueada y Dynamic Island (actividad en vivo, iOS 16.2+). La extensión `LentesWidget` (objetivo propio en el proyecto, `LentesWidget-Info.plist`) dibuja; `LentesActivityAttributes.swift` está **duplicado idéntico** en `scan/` y en `LentesWidget/`. Solo se puede empezar con la app en pantalla; se actualiza en segundo plano con cada cambio de estado. |
 | `LentesEffects.swift` | Efectos: `lentesGlass` (Liquid Glass con `.glassEffect` en iOS 26 si se compila con Xcode 26, `#if compiler(>=6.2)`; si no, material translúcido), `LivingGradient`/`LivingCircle` (arcoíris que gira, cambia de tono y respira; botones de la IA), `AmbientBackground` (fondo con luces suaves), `riseIn`. Las pestañas ocultas no animan (`lentesAnimationsActive`). |
@@ -399,14 +399,13 @@ Versión probada: hardware A02BV_1.00.33_260511, firmware A02BV_V1.0. Aparecen r
      tiempos de cada etapa ("Tiempos: …").
 2. ~~**Voz en la nube** (ElevenLabs u OpenAI TTS).~~ Descartada por el usuario: se quedó con la
    voz del iPhone. No retomarla salvo que lo pida.
-3. ~~**Memoria personal.**~~ Hecha y probada. Regla del prompt: "recuerda que…" va SIEMPRE a
-   `guardar_memoria` y, si es algo con fecha u hora, también a `crear_recordatorio` (antes a veces
-   iba solo a Recordatorios y después no se encontraba en la memoria). Como la IA igual a veces se lo
-   saltaba, **la app lo asegura en código**: cada `crear_recordatorio` que funciona guarda también
-   "Recordatorio: … (notas), para el …" en la memoria (`-[ClaudeTools alsoRemember:result:]`), salvo
-   que la IA ya haya usado `guardar_memoria` en los últimos 90 s; si la IA lo guarda después, se
-   reemplaza el recuerdo automático por el suyo (no queda repetido). No se repite al guardar los
-   pendientes del iPhone bloqueado. "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
+3. ~~**Memoria personal.**~~ Hecha y probada. **Sin app Recordatorios (2026-12-03, pedido del
+   usuario: molestaba que dijera que no tenía acceso):** se quitó la herramienta `crear_recordatorio`.
+   Recuerda/recuérdame/anota/agrega/guarda van siempre a `guardar_memoria`, que tiene `aviso`
+   (yyyy-MM-ddTHH:mm:ss) y `aviso_texto` opcionales: la app guarda "texto (aviso: …)", programa una
+   notificación propia `aviso-<id>` (TimeSensitive si "Avisos urgentes") y la agrega a
+   `ReminderAnnouncer`. `borrar_memoria` cancela el aviso. Un `crear_recordatorio` que llegue (pendientes
+   viejos) se convierte en `guardar_memoria`. "Recuerda que estacioné en el -2" y luego "¿dónde estacioné?".
    - Herramientas `guardar_memoria`, `buscar_memoria` y `borrar_memoria`, guardadas en
      `Documents/memoria.json`.
    - Pantalla en Ajustes para ver y borrar.

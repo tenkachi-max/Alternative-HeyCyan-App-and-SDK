@@ -129,10 +129,10 @@ struct SettingsView: View {
                             .tint(Theme.accent)
                             .onChange(of: liveActivity) { LiveActivityController.enabled = $0 }
                     }
-                    Toggle(isOn: $sayReminders) { rowLabel("speaker.wave.2.fill", "Decir los recordatorios por los lentes") }
+                    Toggle(isOn: $sayReminders) { rowLabel("speaker.wave.2.fill", "Decir los avisos por los lentes") }
                         .tint(Theme.accent)
                         .onChange(of: sayReminders) { ReminderAnnouncer.enabled = $0 }
-                    Toggle(isOn: $urgentReminders) { rowLabel("bell.badge.fill", "Recordatorios urgentes (traspasan No molestar)") }
+                    Toggle(isOn: $urgentReminders) { rowLabel("bell.badge.fill", "Avisos urgentes (traspasan No molestar)") }
                         .tint(Theme.accent)
                         .onChange(of: urgentReminders) { ClaudeTools.urgentReminders = $0 }
                     NavigationLink(destination: MemoryView()) {

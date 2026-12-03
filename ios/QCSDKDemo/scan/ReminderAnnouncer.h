@@ -17,8 +17,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Empieza a vigilar (se llama al abrir la app).
 - (void)start;
 
-/// Un recordatorio con hora creado por la app (también se leen los de la app Recordatorios).
+/// Un aviso con hora (recuerdo de la memoria con aviso).
 - (void)addReminderWithIdentifier:(NSString *)identifier title:(NSString *)title notes:(nullable NSString *)notes date:(NSDate *)date;
+
+/// Quita un aviso (se borró el recuerdo).
+- (void)removeIdentifier:(NSString *)identifier;
 
 /// Revisa si toca decir alguno (también al llegar una notificación de recordatorio).
 - (void)check;

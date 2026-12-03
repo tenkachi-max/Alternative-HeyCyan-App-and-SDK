@@ -109,7 +109,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
     // Llegó la hora de un recordatorio con la app abierta: decirlo por los lentes al tiro.
-    if ([notification.request.identifier hasPrefix:@"recordatorio-"]) [[ReminderAnnouncer shared] check];
+    if ([notification.request.identifier hasPrefix:@"aviso-"]) [[ReminderAnnouncer shared] check];
     completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound);
 }
 
@@ -178,16 +178,6 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 
 - (NSArray<NSDictionary *> *)toolDefinitions {
     return @[
-        @{ @"name": @"crear_recordatorio",
-           @"description": @"Crea un recordatorio en la app Recordatorios del iPhone. Úsala cuando la persona diga anota, apunta, agrega, guarda, recuérdame o algo parecido. La app lo guarda también en la memoria personal sola. Si lo anotado describe algo de la foto, incluye en las notas lo importante que se ve (textos, códigos, cantidades, modelos).",
-           @"input_schema": @{
-               @"type": @"object",
-               @"properties": @{
-                   @"titulo": @{ @"type": @"string", @"description": @"Texto corto y claro del recordatorio." },
-                   @"notas": @{ @"type": @"string", @"description": @"Detalle opcional." },
-                   @"fecha_hora": @{ @"type": @"string", @"description": @"Opcional. Cuándo avisar, en hora local, formato yyyy-MM-ddTHH:mm:ss (o yyyy-MM-dd si no hay hora)." } },
-               @"required": @[ @"titulo" ] } },
-
         @{ @"name": @"crear_evento_calendario",
            @"description": @"Agrega un evento al Calendario del iPhone. Úsala solo si la persona lo pide o acepta cuando le preguntas si quiere agregarlo al calendario.",
            @"input_schema": @{
@@ -233,10 +223,13 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
                @"properties": @{ @"consulta": @{ @"type": @"string", @"description": @"Palabras clave (tema, persona, lugar). Vacío para las más recientes." } } } },
 
         @{ @"name": @"guardar_memoria",
-           @"description": @"Guarda en la memoria personal algo que la persona quiere que recuerdes (dónde estacionó, dónde dejó algo, un dato, una preferencia). Úsala cuando diga recuerda que, acuérdate de, no olvides que, o algo parecido. Escribe el dato completo y claro, en tercera persona, con el lugar y los detalles (por ejemplo: Estacionó en el nivel -2, sector B, del mall). Si es algo que se ve en la foto, incluye lo importante que se ve.",
+           @"description": @"Guarda en la memoria personal algo que la persona quiere que recuerdes (dónde estacionó, dónde dejó algo, un dato, una preferencia, algo que hacer). Úsala cuando diga recuerda que, recuérdame, acuérdate de, no olvides, anota, apunta, agrega o guarda. Si quiere que le avises a una hora, pon también aviso. Escribe el dato completo y claro, en tercera persona, con el lugar y los detalles (por ejemplo: Estacionó en el nivel -2, sector B, del mall). Si es algo que se ve en la foto, incluye lo importante que se ve.",
            @"input_schema": @{
                @"type": @"object",
-               @"properties": @{ @"texto": @{ @"type": @"string", @"description": @"El dato a recordar, completo." } },
+               @"properties": @{
+                   @"texto": @{ @"type": @"string", @"description": @"El dato a recordar, completo." },
+                   @"aviso": @{ @"type": @"string", @"description": @"Opcional. Si la persona quiere que le avises a una hora (recuérdame a las…, mañana a las…), cuándo avisar, en hora local, formato yyyy-MM-ddTHH:mm:ss. A esa hora la app lo dice por los lentes y deja una notificación." },
+                   @"aviso_texto": @{ @"type": @"string", @"description": @"Opcional, con aviso: lo que se dirá a esa hora, corto y hablándole a la persona (por ejemplo: Tomar el remedio)." } },
                @"required": @[ @"texto" ] } },
 
         @{ @"name": @"buscar_memoria",
@@ -258,7 +251,6 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 }
 
 - (NSString *)statusForTool:(NSString *)name {
-    if ([name isEqualToString:@"crear_recordatorio"]) return @"Creando recordatorio…";
     if ([name isEqualToString:@"crear_evento_calendario"]) return @"Agregando al calendario…";
     if ([name isEqualToString:@"buscar_lugares_cercanos"]) return @"Buscando lugares cercanos…";
     if ([name isEqualToString:@"abrir_ruta"]) return @"Abriendo Mapas…";
@@ -278,16 +270,16 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if (![input isKindOfClass:[NSDictionary class]]) input = @{};
 
     if ([name isEqualToString:@"crear_recordatorio"]) {
-        // Todo recordatorio queda también en la memoria (a veces la IA solo creaba el recordatorio
-        // y después "¿qué te pedí recordar?" no lo encontraba). Al guardar los pendientes del
-        // iPhone bloqueado no se repite: ya se guardó cuando se pidió.
-        BOOL replay = self.processingPending;
-        [self createReminder:input completion:^(NSString *result, BOOL isError) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (isError || replay) { done(result, isError); return; }
-                done([self alsoRemember:input result:result], NO);
-            });
-        }];
+        // Ya no se usa la app Recordatorios (pedía permiso y molestaba). Si llega (pendientes
+        // antiguos), se guarda en la memoria con su aviso.
+        NSMutableDictionary *mem = [NSMutableDictionary dictionary];
+        NSString *title = [self stringFrom:input key:@"titulo"];
+        NSString *notes = [self stringFrom:input key:@"notas"];
+        mem[@"texto"] = notes.length ? [NSString stringWithFormat:@"%@ (%@)", title, notes] : title;
+        mem[@"aviso_texto"] = title;
+        NSString *when = [self stringFrom:input key:@"fecha_hora"];
+        if (when.length) mem[@"aviso"] = when;
+        [self memoryTool:@"guardar_memoria" input:mem completion:done];
     } else if ([name isEqualToString:@"crear_evento_calendario"]) {
         [self createEvent:input completion:done];
     } else if ([name isEqualToString:@"buscar_lugares_cercanos"]) {
@@ -374,94 +366,42 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     }
 }
 
-#pragma mark - Recordatorios
+#pragma mark - Avisos a una hora
 
-- (void)createReminder:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
-    NSString *title = [self stringFrom:input key:@"titulo"];
-    if (title.length == 0) { done(@"Falta el título del recordatorio.", YES); return; }
-    NSString *notes = [self stringFrom:input key:@"notas"];
-    NSString *when = [self stringFrom:input key:@"fecha_hora"];
-    NSString *problem = [self accessProblem:EKEntityTypeReminder];
-    if (problem) { done(problem, YES); return; }
-    if (![UIApplication sharedApplication].isProtectedDataAvailable) {
-        done([self queueTool:@"crear_recordatorio" input:input what:[NSString stringWithFormat:@"el recordatorio \"%@\"", title]], NO);
-        return;
-    }
-
-    [self requestAccess:EKEntityTypeReminder completion:^(BOOL granted) {
-        if (!granted) {
-            done(@"No hay permiso para usar Recordatorios. La persona debe activarlo en Ajustes > Lentes > Recordatorios.", YES);
-            return;
-        }
-        EKReminder *reminder = [EKReminder reminderWithEventStore:self.store];
-        reminder.title = title;
-        if (notes.length) reminder.notes = notes;
-        reminder.calendar = self.store.defaultCalendarForNewReminders;
-        if (!reminder.calendar) { done(@"No hay una lista de recordatorios disponible.", YES); return; }
-
-        BOOL hasTime = NO;
-        NSDate *date = [self parseDate:when hasTime:&hasTime];
-        // Urgente: la alarma la da la app (traspasa No molestar) en vez de Recordatorios.
-        BOOL urgent = date && hasTime && ClaudeTools.urgentReminders && [date timeIntervalSinceNow] > 0;
-        if (date) {
-            NSCalendarUnit units = NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay;
-            if (hasTime) units |= NSCalendarUnitHour | NSCalendarUnitMinute;
-            reminder.dueDateComponents = [[NSCalendar currentCalendar] components:units fromDate:date];
-            if (hasTime && !urgent) [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
-        }
-
-        NSError *error = nil;
-        if (![self.store saveReminder:reminder commit:YES error:&error]) {
-            if (![UIApplication sharedApplication].isProtectedDataAvailable) {
-                done([self queueTool:@"crear_recordatorio" input:input what:[NSString stringWithFormat:@"el recordatorio \"%@\"", title]], NO);
-                return;
-            }
-            done([NSString stringWithFormat:@"No se pudo guardar el recordatorio: %@", error.localizedDescription], YES);
-            return;
-        }
-        NSString *result = date
-            ? [NSString stringWithFormat:@"Recordatorio creado: \"%@\" para el %@.", title, [self spokenDate:date withTime:hasTime]]
-            : [NSString stringWithFormat:@"Recordatorio creado: \"%@\" (sin fecha).", title];
-        if (urgent) [self scheduleUrgentAlert:title notes:notes date:date reminder:reminder];
-        if (date && hasTime && reminder.calendarItemIdentifier) {
-            [[ReminderAnnouncer shared] addReminderWithIdentifier:reminder.calendarItemIdentifier title:title notes:notes date:date];
-        }
-        done(result, NO);
-    }];
-}
-
-/// Aviso "urgente" de la app a la hora del recordatorio. Si no hay permiso de notificaciones, se
-/// le pone la alarma normal al recordatorio (como antes) para que igual avise.
-- (void)scheduleUrgentAlert:(NSString *)title notes:(NSString *)notes date:(NSDate *)date reminder:(EKReminder *)reminder {
+/// Aviso de un recuerdo con hora: notificación de la app (urgente si el ajuste lo permite) y voz
+/// por los lentes (ReminderAnnouncer). No usa la app Recordatorios.
+- (void)scheduleAlert:(NSString *)text date:(NSDate *)date identifier:(NSString *)identifier {
+    NSString *nid = [@"aviso-" stringByAppendingString:identifier];
+    [[ReminderAnnouncer shared] addReminderWithIdentifier:nid title:text notes:nil date:date];
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    void (^fallback)(NSString *) = ^(NSString *why) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [reminder addAlarm:[EKAlarm alarmWithAbsoluteDate:date]];
-            [self.store saveReminder:reminder commit:YES error:nil];
-            [self log:[NSString stringWithFormat:@"aviso urgente no disponible (%@): se usa la alarma de Recordatorios", why]];
-        });
-    };
     [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
                           completionHandler:^(BOOL granted, NSError *error) {
-        if (!granted) { fallback(@"notificaciones desactivadas"); return; }
+        if (!granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [self log:@"aviso sin notificación (notificaciones desactivadas): solo por los lentes"]; });
+            return;
+        }
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
-        content.title = title;
-        content.body = notes.length ? notes : @"Recordatorio de Lentes IA";
+        content.title = text;
+        content.body = @"Aviso de Lentes IA";
         content.sound = [UNNotificationSound defaultSound];
-        content.interruptionLevel = UNNotificationInterruptionLevelTimeSensitive;
-        content.userInfo = @{ @"abrir_url": @"x-apple-reminderkit://" };
+        if (ClaudeTools.urgentReminders) content.interruptionLevel = UNNotificationInterruptionLevelTimeSensitive;
         NSDateComponents *when = [[NSCalendar currentCalendar] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay |
                                   NSCalendarUnitHour | NSCalendarUnitMinute fromDate:date];
         UNCalendarNotificationTrigger *trigger = [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:when repeats:NO];
-        NSString *identifier = [@"recordatorio-" stringByAppendingString:reminder.calendarItemIdentifier ?: [NSUUID UUID].UUIDString];
-        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:trigger];
+        UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:nid content:content trigger:trigger];
         [center addNotificationRequest:request withCompletionHandler:^(NSError *addError) {
-            if (addError) { fallback(addError.localizedDescription); return; }
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self log:[NSString stringWithFormat:@"aviso urgente programado: \"%@\" para %@", title, [self spokenDate:date withTime:YES]]];
+                [self log:addError ? [NSString stringWithFormat:@"no se pudo programar el aviso: %@", addError.localizedDescription]
+                                   : [NSString stringWithFormat:@"aviso programado: \"%@\" para %@", text, [self spokenDate:date withTime:YES]]];
             });
         }];
     }];
+}
+
+- (void)cancelAlertFor:(NSString *)identifier {
+    NSString *nid = [@"aviso-" stringByAppendingString:identifier];
+    [[UNUserNotificationCenter currentNotificationCenter] removePendingNotificationRequestsWithIdentifiers:@[nid]];
+    [[ReminderAnnouncer shared] removeIdentifier:nid];
 }
 
 #pragma mark - Calendario
@@ -631,53 +571,28 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
             [[ClaudeMemory shared] spokenDate:item[@"fecha"]], item[@"id"]];
 }
 
-/// Guarda en la memoria el recordatorio recién creado, salvo que la IA ya haya usado
-/// guardar_memoria en esta misma pregunta. Devuelve el resultado para la IA con el aviso.
-- (NSString *)alsoRemember:(NSDictionary *)input result:(NSString *)result {
-    if (self.lastMemorySaveAt && -[self.lastMemorySaveAt timeIntervalSinceNow] < 90) {
-        return [result stringByAppendingString:@" (Ya está también en la memoria.)"];
-    }
-    NSString *title = [self stringFrom:input key:@"titulo"];
-    if (title.length == 0) return result;
-    NSString *notes = [self stringFrom:input key:@"notas"];
-    NSString *when = [self stringFrom:input key:@"fecha_hora"];
-    NSMutableString *text = [NSMutableString stringWithFormat:@"Recordatorio: %@", title];
-    if (notes.length > 0) [text appendFormat:@" (%@)", notes];
-    if (when.length > 0) {
-        BOOL hasTime = NO;
-        NSDate *date = [self parseDate:when hasTime:&hasTime];
-        if (date) {
-            if (hasTime) {
-                [text appendFormat:@", para el %@", [[ClaudeMemory shared] spokenDate:date]];
-            } else {
-                NSDateFormatter *f = [[NSDateFormatter alloc] init];
-                f.locale = [NSLocale localeWithLocaleIdentifier:@"es_CL"];
-                f.dateFormat = @"EEEE d 'de' MMMM";
-                [text appendFormat:@", para el %@", [f stringFromDate:date]];
-            }
-        }
-    }
-    self.autoMemoryId = [[ClaudeMemory shared] addText:text];
-    self.autoMemoryAt = [NSDate date];
-    [self log:@"recordatorio guardado también en la memoria"];
-    return [result stringByAppendingString:@" También quedó guardado en la memoria personal (no hace falta usar guardar_memoria)."];
-}
-
 - (void)memoryTool:(NSString *)name input:(NSDictionary *)input completion:(void (^)(NSString *, BOOL))done {
     ClaudeMemory *memory = [ClaudeMemory shared];
     if ([name isEqualToString:@"guardar_memoria"]) {
         NSString *text = [self stringFrom:input key:@"texto"];
         if (text.length == 0) { done(@"Falta qué recordar.", YES); return; }
         self.lastMemorySaveAt = [NSDate date];
-        // Si la app ya guardó sola el recordatorio de esta pregunta, se cambia por lo que escribió la
-        // IA (que suele traer más detalle) para no tenerlo dos veces.
-        if (self.autoMemoryId && self.autoMemoryAt && -[self.autoMemoryAt timeIntervalSinceNow] < 90) {
-            [memory removeId:self.autoMemoryId];
-            [self log:@"la memoria del recordatorio se reemplazó por la que guardó la IA"];
+        NSString *when = [self stringFrom:input key:@"aviso"];
+        BOOL hasTime = NO;
+        NSDate *date = when.length ? [self parseDate:when hasTime:&hasTime] : nil;
+        BOOL alert = date && hasTime && [date timeIntervalSinceNow] > 0;
+        NSString *stored = alert ? [NSString stringWithFormat:@"%@ (aviso: %@)", text, [self spokenDate:date withTime:YES]] : text;
+        NSString *identifier = [memory addText:stored];
+        if (alert) {
+            NSString *spoken = [self stringFrom:input key:@"aviso_texto"];
+            [self scheduleAlert:spoken.length ? spoken : text date:date identifier:identifier];
+            done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@. A esa hora la app se lo dirá por los lentes y dejará una notificación en el iPhone.", identifier, stored], NO);
+        } else if (when.length && date) {
+            done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@. No se programó aviso: %@.", identifier, stored,
+                  hasTime ? @"esa hora ya pasó" : @"falta la hora"], NO);
+        } else {
+            done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@", identifier, stored], NO);
         }
-        self.autoMemoryId = nil;
-        NSString *identifier = [memory addText:text];
-        done([NSString stringWithFormat:@"Guardado en la memoria (id %@): %@", identifier, text], NO);
         return;
     }
     if ([name isEqualToString:@"buscar_memoria"]) {
@@ -698,6 +613,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     // borrar_memoria
     if ([input[@"todo"] respondsToSelector:@selector(boolValue)] && [input[@"todo"] boolValue]) {
         NSUInteger count = memory.items.count;
+        for (NSDictionary *item in memory.items) [self cancelAlertFor:item[@"id"]];
         [memory removeAll];
         done([NSString stringWithFormat:@"Se borró toda la memoria (%lu recuerdos).", (unsigned long)count], NO);
         return;
@@ -706,6 +622,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if (identifier.length) {
         for (NSDictionary *item in memory.items) {
             if ([item[@"id"] isEqualToString:identifier] && [memory removeId:identifier]) {
+                [self cancelAlertFor:identifier];
                 done([NSString stringWithFormat:@"Borrado de la memoria: %@", item[@"texto"]], NO);
                 return;
             }
@@ -716,6 +633,7 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
     if (found.count == 1) {
         NSDictionary *item = found.firstObject;
         [memory removeId:item[@"id"]];
+        [self cancelAlertFor:item[@"id"]];
         done([NSString stringWithFormat:@"Borrado de la memoria: %@", item[@"texto"]], NO);
     } else if (found.count > 1) {
         NSMutableString *result = [NSMutableString stringWithString:@"Hay varios recuerdos parecidos; no se borró nada. Pregunta cuál borrar y vuelve a llamar con su id:\n"];
