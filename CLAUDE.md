@@ -329,9 +329,11 @@ están en Objective-C.
   1 min desde la última llamada, `prewarmForImage:` manda un `max_tokens: 0` (mismo modelo, tools,
   system y effort; sin `cache_control` en el mensaje de relleno) que abre la conexión y escribe la
   caché ("Precalentado en X s" en el registro). La pausa que cierra la pregunta depende del ajuste
-  "Espera antes de responder" (Corta 1,2/1,6 s · Normal 1,8/2,2 s, por defecto · Larga 2,6/3,0 s; +0,4 s con el motor
+  "Espera antes de responder" (Corta 1,2/1,6 s · Normal 1,5/1,9 s, por defecto · Larga 2,3/2,7 s; +0,4 s con el motor
   nuevo; la primera cifra con 4 palabras o más). Además `measureVoice:` mide el volumen de cada trozo de audio
-  (ruido de fondo adaptable): si todavía hay voz, `silenceCheck` espera más en vez de cortar (tope 30 s). El
+  (ruido de fondo adaptable, voz = 3,5 veces el ruido): si todavía hay voz, `silenceCheck` espera más, pero
+  como máximo 2,5 s más sin texto nuevo (la primera versión esperaba hasta 30 s por el ruido; el usuario se
+  quedó esperando). Tope de escucha 30 s. El
   registro anota "Fin de la escucha: pausa de … (última voz hace …)". Probado: con el precalentado, primer texto de Claude en 0,6 s.
 - El registro anota por vuelta los tokens y la caché ("Vuelta N: entrada … (caché leída …)") y
   por pregunta los tiempos ("Tiempos: escuchar … · primer texto … · primera frase …").

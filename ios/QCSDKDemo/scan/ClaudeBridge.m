@@ -34,8 +34,8 @@ static NSString * const kAPIURL            = @"https://api.anthropic.com/v1/mess
 
 static const NSTimeInterval kNoSpeechTimeout  = 6.0;   // primera pregunta: si no dices nada
 static const NSTimeInterval kFollowUpTimeout  = 4.5;   // seguir conversando: espera más corta
-static const NSTimeInterval kSilenceAfterTalk = 2.2;   // pausa que cierra la pregunta (frases cortas; ajuste "Normal")
-static const NSTimeInterval kSilenceAfterLong = 1.8;   // pausa que cierra la pregunta (4 palabras o más; ajuste "Normal")
+static const NSTimeInterval kSilenceAfterTalk = 1.9;   // pausa que cierra la pregunta (frases cortas; ajuste "Normal")
+static const NSTimeInterval kSilenceAfterLong = 1.5;   // pausa que cierra la pregunta (4 palabras o más; ajuste "Normal")
 static const NSTimeInterval kMaxListen        = 30.0;  // tope de grabación
 static const NSUInteger     kMaxHistory       = 12;    // mensajes de texto recordados
 static const NSUInteger     kMaxEntries       = 60;    // capturas guardadas en el historial
@@ -126,6 +126,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (atomic, assign) double noiseFloor;          // ruido de fondo medido (se adapta)
 @property (nonatomic, assign) NSTimeInterval silenceInterval;  // pausa que se está esperando
 @property (nonatomic, assign) NSUInteger voiceExtensions;      // veces que se alargó la escucha
+@property (nonatomic, assign) double silenceStartedAt;         // desde cuándo se espera la pausa (último texto)
+@property (atomic, assign) double lastLevel;                   // volumen del último trozo (para el registro)
 @property (nonatomic, copy) NSArray *questionTools;
 @property (nonatomic, strong) NSDate *lastApiCallAt;     // para saber si conviene precalentar
 @property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
@@ -252,7 +254,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (NSTimeInterval)pauseAfterWords:(NSUInteger)words {
     NSTimeInterval base = words >= 4 ? kSilenceAfterLong : kSilenceAfterTalk;
     NSInteger level = [ClaudeBridge pauseLevel];
-    if (level == 0) base -= 0.6;
+    if (level == 0) base -= 0.3;
     else if (level == 2) base += 0.8;
     // El motor nuevo entrega el texto más tarde: un poco más de margen.
     if (self.usingModern) base += 0.4;
@@ -1168,10 +1170,11 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     double nf = self.noiseFloor;
     if (nf <= 0) nf = rms;
     else if (rms < nf) nf = nf * 0.7 + rms * 0.3;       // baja rápido en los silencios
-    else nf += (rms - nf) * 0.002;                          // sube lento (ruido de la calle)
-    nf = MAX(nf, 0.0005);
+    else nf += (rms - nf) * 0.01;                           // sube en ~2 s (ruido de la calle, ventilador)
+    nf = MAX(nf, 0.001);
     self.noiseFloor = nf;
-    if (rms > MAX(nf * 2.5, 0.004)) self.lastVoiceAt = CFAbsoluteTimeGetCurrent();
+    self.lastLevel = rms;
+    if (rms > MAX(nf * 3.5, 0.008)) self.lastVoiceAt = CFAbsoluteTimeGetCurrent();
 }
 
 /// Reconocimiento con el motor nuevo. Si no funciona (idioma sin descargar, iPhone sin soporte),
@@ -1274,6 +1277,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 
 - (void)restartSilenceTimer:(NSTimeInterval)interval {
     self.silenceInterval = interval;
+    self.silenceStartedAt = CFAbsoluteTimeGetCurrent();
     [self scheduleSilenceCheckIn:interval];
 }
 
@@ -1290,16 +1294,22 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 - (void)silenceCheck {
     if (!self.listening) return;
     NSTimeInterval wanted = self.transcript.length ? self.silenceInterval : MIN(self.silenceInterval, 1.5);
+    double now = CFAbsoluteTimeGetCurrent();
     double last = self.lastVoiceAt;
-    NSTimeInterval since = last > 0 ? CFAbsoluteTimeGetCurrent() - last : 1e9;
-    if (since < wanted - 0.05) {
+    NSTimeInterval since = last > 0 ? now - last : 1e9;
+    // El sonido solo puede alargar la espera unos segundos: si en ese rato no se entendió ninguna
+    // palabra nueva, era ruido (no tu voz) y se cierra igual.
+    BOOL extraLeft = now - self.silenceStartedAt < self.silenceInterval + 2.5;
+    if (since < wanted - 0.05 && extraLeft) {
         self.voiceExtensions++;
-        [self scheduleSilenceCheckIn:wanted - since];
+        NSTimeInterval left = self.silenceInterval + 2.5 - (now - self.silenceStartedAt);
+        [self scheduleSilenceCheckIn:MIN(wanted - since, left) + 0.02];
         return;
     }
     if (self.transcript.length) {
-        [self log:[NSString stringWithFormat:@"Fin de la escucha: pausa de %.1f s (última voz hace %@%@)",
+        [self log:[NSString stringWithFormat:@"Fin de la escucha: pausa de %.1f s (última voz hace %@; ruido %.3f, nivel %.3f%@%@)",
                    self.silenceInterval, last > 0 ? [NSString stringWithFormat:@"%.1f s", since] : @"—",
+                   self.noiseFloor, self.lastLevel, extraLeft ? @"" : @"; se cerró igual: el sonido no traía palabras nuevas",
                    self.voiceExtensions ? [NSString stringWithFormat:@"; se esperó más %lu veces porque seguías hablando",
                                            (unsigned long)self.voiceExtensions] : @""]];
     }
