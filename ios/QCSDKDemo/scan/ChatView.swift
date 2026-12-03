@@ -16,6 +16,10 @@ struct ChatView: View {
     @State private var showPicker = false
     @State private var viewerImage: IdentifiableImage?
     @State private var confirmClear = false
+    // Las hojas de corregir y compartir van aquí y no en cada burbuja: al abrirse el teclado el chat
+    // se reacomoda, la burbuja se vuelve a dibujar y la hoja se cerraba y se volvía a abrir sola.
+    @State private var correctingEntry: ChatEntry?
+    @State private var sharing: ShareItems?
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -29,6 +33,12 @@ struct ChatView: View {
             PhotoPicker { image in withAnimation(.spring()) { attachedImage = image } }
         }
         .fullScreenCover(item: $viewerImage) { item in ImageViewer(image: item.image) }
+        .background(
+            // Cada hoja en su propia vista (en iOS 15 varias hojas en la misma vista pueden fallar).
+            Color.clear
+                .sheet(item: $correctingEntry) { entry in CorrectionSheet(entry: entry) }
+                .background(Color.clear.sheet(item: $sharing) { item in ShareSheet(items: item.items) })
+        )
         .confirmationDialog("¿Empezar una conversación nueva?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Nueva conversación") { ClaudeBridge.shared().resetConversation() }
             Button("Borrar todo el historial", role: .destructive) {
@@ -77,7 +87,10 @@ struct ChatView: View {
                         emptyState.padding(.top, 40)
                     }
                     ForEach(assistant.entries) { entry in
-                        MessagePair(entry: entry) { image in viewerImage = IdentifiableImage(image: image) }
+                        MessagePair(entry: entry,
+                                    onImageTap: { image in viewerImage = IdentifiableImage(image: image) },
+                                    onCorrect: { inputFocused = false; correctingEntry = $0 },
+                                    onShare: { sharing = ShareItems(items: $0) })
                             .id(entry.id)
                             .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
                     }
@@ -225,9 +238,9 @@ struct ChatView: View {
 struct MessagePair: View {
     let entry: ChatEntry
     let onImageTap: (UIImage) -> Void
+    let onCorrect: (ChatEntry) -> Void
+    let onShare: ([Any]) -> Void
     @State private var image: UIImage?
-    @State private var showShare = false
-    @State private var showCorrect = false
 
     private var shareItems: [Any] {
         var items: [Any] = [entry.question + "\n\n" + entry.answer]
@@ -278,9 +291,9 @@ struct MessagePair: View {
                         Button { UIPasteboard.general.string = entry.answer; UINotificationFeedbackGenerator().notificationOccurred(.success) } label: {
                             Image(systemName: "doc.on.doc")
                         }
-                        Button { showShare = true } label: { Image(systemName: "square.and.arrow.up") }
+                        Button { onShare(shareItems) } label: { Image(systemName: "square.and.arrow.up") }
                         if !entry.question.isEmpty {
-                            Button { showCorrect = true } label: {
+                            Button { onCorrect(entry) } label: {
                                 Label("Corregir", systemImage: "character.cursor.ibeam").font(.system(size: 13))
                             }
                         }
@@ -298,13 +311,12 @@ struct MessagePair: View {
                 DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { image = img } }
             }
         }
-        .sheet(isPresented: $showShare) {
-            ShareSheet(items: shareItems)
-        }
-        .sheet(isPresented: $showCorrect) {
-            CorrectionSheet(entry: entry)
-        }
     }
+}
+
+struct ShareItems: Identifiable {
+    let id = UUID()
+    let items: [Any]
 }
 
 // MARK: - Corregir lo que se entendió

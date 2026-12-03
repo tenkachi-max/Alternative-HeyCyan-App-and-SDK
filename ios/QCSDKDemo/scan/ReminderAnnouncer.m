@@ -175,8 +175,8 @@ static const NSTimeInterval kPingEvery   = 18;        // cada cuánto se consult
 
 - (void)announce:(NSArray<NSMutableDictionary *> *)due list:(NSArray *)list {
     ClaudeBridge *bridge = [ClaudeBridge shared];
-    if (bridge.busy) {
-        // Está conversando: se dice apenas termine.
+    if (bridge.busy || bridge.suspended) {
+        // Está conversando (o traduciendo en vivo): se dice apenas termine.
         if (!self.retryPending) {
             self.retryPending = YES;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

@@ -565,7 +565,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 }
 
 - (BOOL)announce:(NSString *)text {
-    if (self.busy || text.length == 0) return NO;
+    if (self.busy || self.suspended || text.length == 0) return NO;  // suspendido: la traducción en vivo usa el audio
     self.busy = YES;
     self.endingConversation = NO;
     [self beginBackgroundTask];
