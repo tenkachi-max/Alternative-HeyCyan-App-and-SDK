@@ -116,6 +116,10 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
 @property (nonatomic, assign) BOOL noEffort;             // la API no aceptó output_config.effort
 @property (nonatomic, assign) BOOL noHistoryCache;       // la API no aceptó cache_control en mensajes
 @property (nonatomic, assign) BOOL legacyWebSearch;      // la API no aceptó web_search_20260209
+// El system y las herramientas quedan fijos durante una pregunta (todas sus vueltas): si cambian a
+// mitad (p. ej. la memoria después de guardar_memoria), la API rechaza el razonamiento ya hecho (400).
+@property (nonatomic, copy) NSArray *questionSystem;
+@property (nonatomic, copy) NSArray *questionTools;
 @property (nonatomic, strong) NSDate *lastApiCallAt;     // para saber si conviene precalentar
 @property (nonatomic, assign) NSTimeInterval lastSilence;  // pausa usada para cerrar la última pregunta
 // Reconocimiento de voz: último resultado (con sus lecturas alternativas) y fallas del modo en línea.
@@ -1427,6 +1431,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
     [self setStatus:@"Pensando…"];
     [self.actionsThisTurn removeAllObjects];
+    self.questionSystem = [self currentSystem];
+    self.questionTools = [self tools];
 
     NSMutableArray *content = [NSMutableArray array];
     if (image) {
@@ -1478,6 +1484,7 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
     if (!self.legacyWebSearch && [msg containsString:@"web_search"]) {
         self.legacyWebSearch = YES;
+        self.questionTools = [self tools];
         [self log:@"La API no aceptó la búsqueda web nueva: se usa la anterior"];
         return YES;
     }
@@ -1487,6 +1494,55 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         return YES;
     }
     return NO;
+}
+
+/// ¿El 400 es por un bloque de razonamiento que la API ya no acepta (firma o conversación distinta)?
+- (BOOL)isThinkingRejection:(NSDictionary *)json {
+    NSDictionary *err = [json[@"error"] isKindOfClass:[NSDictionary class]] ? json[@"error"] : nil;
+    NSString *msg = [err[@"message"] isKindOfClass:[NSString class]] ? [err[@"message"] lowercaseString] : @"";
+    return [msg containsString:@"thinking"] || [msg containsString:@"signature"];
+}
+
+- (BOOL)messagesHaveThinking:(NSArray *)messages {
+    for (NSDictionary *m in messages) {
+        if (![m isKindOfClass:[NSDictionary class]] || ![m[@"content"] isKindOfClass:[NSArray class]]) continue;
+        for (NSDictionary *b in m[@"content"]) {
+            if (![b isKindOfClass:[NSDictionary class]]) continue;
+            if ([b[@"type"] isEqual:@"thinking"] || [b[@"type"] isEqual:@"redacted_thinking"]) return YES;
+        }
+    }
+    return NO;
+}
+
+/// Quita los bloques de razonamiento (quedan el texto y las herramientas). Es la forma que indica
+/// Anthropic de recuperarse cuando la API rechaza un razonamiento guardado.
+- (NSArray *)messagesWithoutThinking:(NSArray *)messages {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *m in messages) {
+        if (![m isKindOfClass:[NSDictionary class]] || ![m[@"content"] isKindOfClass:[NSArray class]]) { [out addObject:m]; continue; }
+        NSMutableArray *blocks = [NSMutableArray array];
+        for (NSDictionary *b in m[@"content"]) {
+            if ([b isKindOfClass:[NSDictionary class]] &&
+                ([b[@"type"] isEqual:@"thinking"] || [b[@"type"] isEqual:@"redacted_thinking"])) continue;
+            [blocks addObject:b];
+        }
+        if (blocks.count == 0) continue;  // un turno que solo tenía razonamiento
+        NSMutableDictionary *copy = [m mutableCopy];
+        copy[@"content"] = blocks;
+        [out addObject:copy];
+    }
+    return out;
+}
+
+/// Si el 400 fue por el razonamiento guardado, reintenta una vez sin él. Devuelve YES si reintentó.
+- (BOOL)retryWithoutThinking:(NSDictionary *)json messages:(NSArray *)messages question:(NSString *)question
+                       image:(NSData *)image round:(NSInteger)round attempt:(NSInteger)attempt token:(NSUInteger)token {
+    if (![json isKindOfClass:[NSDictionary class]] || ![self isThinkingRejection:json] || ![self messagesHaveThinking:messages]) return NO;
+    NSString *msg = json[@"error"][@"message"];
+    [self log:[NSString stringWithFormat:@"La API rechazó el razonamiento de la vuelta anterior: se reintenta sin él (%@)",
+               msg.length > 300 ? [[msg substringToIndex:300] stringByAppendingString:@"…"] : msg]];
+    [self sendMessages:[self messagesWithoutThinking:messages] question:question image:image round:round attempt:attempt token:token];
+    return YES;
 }
 
 /// Tokens de cada vuelta: muestra si la caché está funcionando.
@@ -1510,21 +1566,27 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     return code == 429 || code == 500 || code == 502 || code == 503 || code == 504 || code == 529;
 }
 
-- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream {
-    return [self requestForMessages:messages stream:stream maxTokens:1500 cacheHistory:!self.noHistoryCache];
-}
-
-- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream maxTokens:(NSInteger)maxTokens
-                              cacheHistory:(BOOL)cacheHistory {
-    // El prompt fijo va en caché; la memoria personal cambia, así que va en un bloque aparte después.
+/// El prompt fijo va en caché; la memoria personal cambia, así que va en un bloque aparte después.
+- (NSArray *)currentSystem {
     NSMutableArray *system = [NSMutableArray arrayWithObject:@{ @"type": @"text", @"text": [self systemPrompt],
                                                                 @"cache_control": @{ @"type": @"ephemeral" } }];
     NSString *memoryBlock = [[ClaudeMemory shared] promptBlock];
     if (memoryBlock) [system addObject:@{ @"type": @"text", @"text": memoryBlock }];
+    return system;
+}
+
+- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream {
+    // Las vueltas de una misma pregunta usan el system y las herramientas del comienzo.
+    return [self requestForMessages:messages stream:stream maxTokens:1500 cacheHistory:!self.noHistoryCache
+                             system:self.questionSystem ?: [self currentSystem] tools:self.questionTools ?: [self tools]];
+}
+
+- (NSMutableURLRequest *)requestForMessages:(NSArray *)messages stream:(BOOL)stream maxTokens:(NSInteger)maxTokens
+                              cacheHistory:(BOOL)cacheHistory system:(NSArray *)system tools:(NSArray *)tools {
     NSMutableDictionary *body = [@{ @"model": [ClaudeBridge model],
                                     @"max_tokens": @(maxTokens),
                                     @"system": system,
-                                    @"tools": [self tools],
+                                    @"tools": tools,
                                     @"messages": cacheHistory ? [self messagesWithCacheBreakpoint:messages] : messages } mutableCopy];
     if (stream) body[@"stream"] = @YES;
     if (!self.noEffort && self.currentEffort) body[@"output_config"] = @{ @"effort": self.currentEffort };
@@ -1553,7 +1615,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     // El mismo nivel de razonamiento que tendrá la pregunta (es parte de lo que se guarda en caché).
     self.currentEffort = withImage ? @"medium" : @"low";
     NSArray *messages = @[ @{ @"role": @"user", @"content": @"warmup" } ];
-    NSMutableURLRequest *req = [self requestForMessages:messages stream:NO maxTokens:0 cacheHistory:NO];
+    NSMutableURLRequest *req = [self requestForMessages:messages stream:NO maxTokens:0 cacheHistory:NO
+                                                 system:[self currentSystem] tools:[self tools]];
     if (!req) return;
     req.timeoutInterval = 20;
     NSDate *start = [NSDate date];
@@ -1656,6 +1719,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
         [self failWith:@"Se cortó la conexión. Pregúntame de nuevo si quieres el resto."];
         return;
     }
+    if (status == 400 && [self retryWithoutThinking:body messages:messages question:question image:image
+                                              round:round attempt:attempt token:token]) return;
     if (status == 400 && [self recoverFromBadRequest:body]) {
         [self sendMessages:messages question:question image:image round:round attempt:attempt token:token];
         return;
@@ -1714,6 +1779,8 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
                 return;
             }
             NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            if (code == 400 && [self retryWithoutThinking:json messages:messages question:question image:image
+                                                    round:round attempt:attempt token:token]) return;
             if (code == 400 && [json isKindOfClass:[NSDictionary class]] && [self recoverFromBadRequest:json]) {
                 [self sendMessages:messages question:question image:image round:round attempt:attempt token:token];
                 return;
@@ -1965,7 +2032,7 @@ static BOOL ClaudeCharIn(unichar c, NSString *set) {
         if ([m isKindOfClass:[NSString class]]) msg = m;
     }
     NSLog(@"[ClaudeBridge] HTTP %ld: %@", (long)code, msg);
-    [self log:[NSString stringWithFormat:@"Error %ld de la API: %@", (long)code, msg.length > 160 ? [[msg substringToIndex:160] stringByAppendingString:@"…"] : (msg ?: @"(sin detalle)")]];
+    [self log:[NSString stringWithFormat:@"Error %ld de la API: %@", (long)code, msg.length > 500 ? [[msg substringToIndex:500] stringByAppendingString:@"…"] : (msg ?: @"(sin detalle)")]];
     if (code == 400 && self.history.count) {
         // Si el contexto guardado quedó inválido, todas las preguntas siguientes fallarían igual.
         [self.history removeAllObjects];
