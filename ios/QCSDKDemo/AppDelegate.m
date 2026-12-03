@@ -5,6 +5,7 @@
 //  Created by steve on 2025/7/22.
 //
 
+#import "ReminderAnnouncer.h"
 #import "AppDelegate.h"
 #import "ViewController.h"
 #import "SceneDelegate.h"
@@ -21,6 +22,7 @@
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
     // Notificaciones (abrir la ruta en Mapas) y lo que quedó pendiente con el iPhone bloqueado.
     [[ClaudeTools shared] setUp];
+    [[ReminderAnnouncer shared] start];
     if (@available(iOS 13.0, *)) {
         // SceneDelegate will set up the window for iOS 13+
         return YES;

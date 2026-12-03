@@ -53,6 +53,10 @@ typedef NS_ENUM(NSInteger, ClaudeMicSource) {
 
 + (instancetype)shared;
 
+/// Dice un aviso corto por los lentes (p. ej. un recordatorio) si el asistente está libre.
+/// Devuelve NO si está ocupado (escuchando, pensando o hablando). Hilo principal.
+- (BOOL)announce:(NSString *)text;
+
 /// Compatibilidad con la pantalla de herramientas: se llama en el hilo principal.
 @property (nonatomic, copy, nullable) void (^statusHandler)(NSString *status);
 

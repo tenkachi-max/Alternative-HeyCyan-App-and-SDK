@@ -24,6 +24,7 @@ struct SettingsView: View {
     @State private var serverASR = ClaudeBridge.serverRecognition()
     @State private var modernASR = ClaudeBridge.modernRecognition()
     @State private var pauseLevel = ClaudeBridge.pauseLevel()
+    @State private var sayReminders = ReminderAnnouncer.enabled
     @State private var modernStatus = ""
     @State private var liveActivity = LiveActivityController.enabled
     @State private var urgentReminders = ClaudeTools.urgentReminders
@@ -128,6 +129,9 @@ struct SettingsView: View {
                             .tint(Theme.accent)
                             .onChange(of: liveActivity) { LiveActivityController.enabled = $0 }
                     }
+                    Toggle(isOn: $sayReminders) { rowLabel("speaker.wave.2.fill", "Decir los recordatorios por los lentes") }
+                        .tint(Theme.accent)
+                        .onChange(of: sayReminders) { ReminderAnnouncer.enabled = $0 }
                     Toggle(isOn: $urgentReminders) { rowLabel("bell.badge.fill", "Recordatorios urgentes (traspasan No molestar)") }
                         .tint(Theme.accent)
                         .onChange(of: urgentReminders) { ClaudeTools.urgentReminders = $0 }

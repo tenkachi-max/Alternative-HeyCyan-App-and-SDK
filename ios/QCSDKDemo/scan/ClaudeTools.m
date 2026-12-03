@@ -10,6 +10,7 @@
 #import "GlassesHub.h"
 #import "ClaudeMemory.h"
 #import "GlassesLocator.h"
+#import "ReminderAnnouncer.h"
 
 typedef void (^LocationCompletion)(CLLocation *location, NSString *error);
 
@@ -107,6 +108,8 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
          withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+    // Llegó la hora de un recordatorio con la app abierta: decirlo por los lentes al tiro.
+    if ([notification.request.identifier hasPrefix:@"recordatorio-"]) [[ReminderAnnouncer shared] check];
     completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound);
 }
 
@@ -420,6 +423,9 @@ didReceiveNotificationResponse:(UNNotificationResponse *)response
             ? [NSString stringWithFormat:@"Recordatorio creado: \"%@\" para el %@.", title, [self spokenDate:date withTime:hasTime]]
             : [NSString stringWithFormat:@"Recordatorio creado: \"%@\" (sin fecha).", title];
         if (urgent) [self scheduleUrgentAlert:title notes:notes date:date reminder:reminder];
+        if (date && hasTime && reminder.calendarItemIdentifier) {
+            [[ReminderAnnouncer shared] addReminderWithIdentifier:reminder.calendarItemIdentifier title:title notes:notes date:date];
+        }
         done(result, NO);
     }];
 }

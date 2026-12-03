@@ -564,6 +564,15 @@ static const NSInteger      kMaxRounds        = 8;     // vueltas de herramienta
     }
 }
 
+- (BOOL)announce:(NSString *)text {
+    if (self.busy || text.length == 0) return NO;
+    self.busy = YES;
+    self.endingConversation = NO;
+    [self beginBackgroundTask];
+    [self speak:text thenListen:NO followUp:NO];
+    return YES;
+}
+
 - (void)askText:(NSString *)text image:(NSData *)image speak:(BOOL)speak {
     dispatch_async(dispatch_get_main_queue(), ^{
         // Una pregunta nueva reemplaza a la anterior (antes se rechazaba y el texto escrito se perdía).

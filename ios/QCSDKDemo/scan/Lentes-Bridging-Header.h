@@ -17,3 +17,4 @@
 #import "ClaudeMemory.h"
 #import "GlassesLocator.h"
 #import "VoiceCorrections.h"
+#import "ReminderAnnouncer.h"
